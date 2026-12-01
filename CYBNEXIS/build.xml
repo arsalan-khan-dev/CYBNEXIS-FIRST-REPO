@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="CYBNEXIS" default="run" basedir=".">
+
+    <description>CYBNEXIS — Advanced Network Intrusion Detection, Cyber Threat Intelligence and Digital Forensics System</description>
+
+    <!-- Properties -->
+    <property name="src.dir"     value="src"/>
+    <property name="build.dir"   value="build"/>
+    <property name="classes.dir" value="${build.dir}/classes"/>
+    <property name="test.classes.dir" value="${build.dir}/test-classes"/>
+    <property name="dist.dir"    value="dist"/>
+    <property name="lib.dir"     value="lib"/>
+    <property name="main.class"  value="com.cybnexis.AppLauncher"/>
+    <property name="jar.name"    value="CYBNEXIS.jar"/>
+
+    <!-- Classpath -->
+    <path id="compile.classpath">
+        <fileset dir="${lib.dir}" includes="*.jar"/>
+    </path>
+
+    <path id="run.classpath">
+        <pathelement path="${classes.dir}"/>
+        <fileset dir="${lib.dir}" includes="*.jar"/>
+    </path>
+
+    <path id="test.classpath">
+        <pathelement path="${test.classes.dir}"/>
+        <path refid="run.classpath"/>
+    </path>
+
+    <!-- Clean -->
+    <target name="clean" description="Remove build artefacts">
+        <delete dir="${build.dir}"/>
+        <delete dir="${dist.dir}"/>
+    </target>
+
+    <!-- Init -->
+    <target name="init" depends="clean">
+        <mkdir dir="${classes.dir}"/>
+        <mkdir dir="${dist.dir}"/>
+        <mkdir dir="evidence"/>
+        <mkdir dir="reports"/>
+    </target>
+
+    <!-- Compile -->
+    <target name="compile" depends="init" description="Compile Java sources">
+        <javac srcdir="${src.dir}"
+               destdir="${classes.dir}"
+               classpathref="compile.classpath"
+               includeantruntime="false"
+               encoding="UTF-8"
+               source="17"
+               target="17"
+               debug="true">
+            <compilerarg value="-Xlint:unchecked"/>
+        </javac>
+        <!-- Copy non-Java resources (config.properties, etc.) -->
+        <copy todir="${classes.dir}">
+            <fileset dir="${src.dir}" excludes="**/*.java"/>
+        </copy>
+        <!-- Copy sql/ scripts so schema.sql is accessible from classpath at runtime -->
+        <copy todir="${classes.dir}/sql">
+            <fileset dir="sql" includes="*.sql"/>
+        </copy>
+    </target>
+
+    <!-- Compile and run deterministic dependency-free regression tests. -->
+    <target name="test-compile" depends="compile" description="Compile automated tests">
+        <mkdir dir="${test.classes.dir}"/>
+        <javac srcdir="test"
+               destdir="${test.classes.dir}"
+               classpathref="run.classpath"
+               includeantruntime="false"
+               encoding="UTF-8"
+               source="17"
+               target="17"
+               debug="true"/>
+    </target>
+
+    <target name="test" depends="test-compile" description="Run automated regression tests">
+        <java classname="com.cybnexis.TestSuite"
+              classpathref="test.classpath"
+              fork="true"
+              failonerror="true">
+            <jvmarg value="-Dfile.encoding=UTF-8"/>
+        </java>
+    </target>
+
+    <target name="test-db" depends="test-compile" description="Run repository integration tests against cybnexis_test">
+        <java classname="com.cybnexis.repository.RepositoryIntegrationTest"
+              classpathref="test.classpath"
+              fork="true"
+              failonerror="true">
+            <jvmarg value="-Dfile.encoding=UTF-8"/>
+        </java>
+    </target>
+
+    <!-- JAR -->
+    <target name="jar" depends="compile" description="Package into executable JAR">
+        <manifestclasspath property="jar.classpath" jarfile="${dist.dir}/${jar.name}">
+            <classpath refid="run.classpath"/>
+        </manifestclasspath>
+        <jar destfile="${dist.dir}/${jar.name}" basedir="${classes.dir}">
+            <manifest>
+                <attribute name="Main-Class"  value="${main.class}"/>
+                <attribute name="Class-Path"  value="${jar.classpath}"/>
+                <attribute name="Built-By"    value="CYBNEXIS Academic Project"/>
+            </manifest>
+        </jar>
+    </target>
+
+    <!-- Run from classes (dev mode) -->
+    <target name="run" depends="compile" description="Run the application">
+        <java classname="${main.class}"
+              classpathref="run.classpath"
+              fork="true"
+              failonerror="true">
+            <jvmarg value="-Dfile.encoding=UTF-8"/>
+            <jvmarg value="-Xmx512m"/>
+        </java>
+    </target>
+
+    <!-- Run from JAR -->
+    <target name="run-jar" depends="jar" description="Run the packaged JAR">
+        <java jar="${dist.dir}/${jar.name}" fork="true" failonerror="true">
+            <jvmarg value="-Dfile.encoding=UTF-8"/>
+            <jvmarg value="-Xmx512m"/>
+        </java>
+    </target>
+
+</project>
