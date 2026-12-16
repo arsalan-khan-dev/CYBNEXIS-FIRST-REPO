@@ -84,7 +84,7 @@ public class TimelineBuilder {
 
         // Sort by timestamp using custom MergeSort
         MergeSort.sort(entries, (a, b) -> {
-            if (a.rawTime == null) return -1;
+            if (a.rawTime == null) return b.rawTime == null ? 0 : -1;
             if (b.rawTime == null) return  1;
             return a.rawTime.compareTo(b.rawTime);
         });

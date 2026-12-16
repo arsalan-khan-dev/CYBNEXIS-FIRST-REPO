@@ -4,6 +4,7 @@ import com.cybnexis.integration.json.JsonObject;
 import com.cybnexis.integration.json.JsonParser;
 
 import java.awt.Desktop;
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
@@ -23,11 +24,22 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.logging.Logger;
+import javax.swing.SwingUtilities;
 
 public final class OidcAuthorizationClient {
+
+    private static final Logger LOG =
+            Logger.getLogger(OidcAuthorizationClient.class.getName());
+
+    @FunctionalInterface
+    interface BrowserLauncher {
+        void launch(URI authorizationUri) throws Exception;
+    }
 
     private final OidcDesktopProperties properties;
     private final HttpClient httpClient;
@@ -92,31 +104,41 @@ public final class OidcAuthorizationClient {
     }
 
     public OidcSession refresh(OidcSession session) throws Exception {
-        if (session == null || session.getRefreshToken() == null) {
+        if (session == null) {
+            throw new IllegalStateException("No refresh token is available.");
+        }
+        OidcSession.RefreshSnapshot snapshot = session.refreshSnapshot();
+        if (snapshot.refreshToken() == null || snapshot.refreshToken().isBlank()) {
             throw new IllegalStateException("No refresh token is available.");
         }
         Map<String, String> form = new LinkedHashMap<>();
         form.put("grant_type", "refresh_token");
-        form.put("refresh_token", session.getRefreshToken());
+        form.put("refresh_token", snapshot.refreshToken());
         form.put("client_id", properties.clientId());
         TokenResponse tokens = postToken(form);
         JwtClaims idClaims = tokens.idToken() == null
                 ? null : validateIdToken(tokens.idToken(), null);
 
         String subject = idClaims != null
-                ? idClaims.subject() : session.getSubject();
+                ? idClaims.subject() : snapshot.subject();
         Instant expiresAt = Instant.now().plusSeconds(tokens.expiresIn());
         Set<String> roles = idClaims != null
                 ? extractRoles(idClaims.root(), properties.roleClaim())
-                : session.getRoles();
-        if (idClaims != null && !session.getSubject().equals(idClaims.subject())) {
+                : snapshot.roles();
+        if (idClaims != null
+                && !java.util.Objects.equals(snapshot.subject(), idClaims.subject())) {
             throw new IOException("OIDC refresh response subject changed.");
         }
         String refreshToken = tokens.refreshToken() == null
-                ? session.getRefreshToken() : tokens.refreshToken();
-        session.update(tokens.accessToken(), refreshToken,
-                tokens.idToken() == null ? session.getIdToken() : tokens.idToken(),
+                ? snapshot.refreshToken() : tokens.refreshToken();
+        boolean updated = session.updateIfUnchanged(snapshot.revision(),
+                tokens.accessToken(), refreshToken,
+                tokens.idToken() == null ? snapshot.idToken() : tokens.idToken(),
                 subject, expiresAt, roles);
+        if (!updated) {
+            throw new IllegalStateException(
+                    "The OIDC session changed while refresh was in progress.");
+        }
         return session;
     }
 
@@ -488,17 +510,68 @@ public final class OidcAuthorizationClient {
     }
 
     private static void openSystemBrowser(URI authorizationUri) {
+        openSystemBrowser(
+                authorizationUri,
+                OidcAuthorizationClient::browseViaDesktop,
+                OidcAuthorizationClient::browseViaWindowsShell);
+    }
+
+    static void openSystemBrowser(URI authorizationUri,
+                                  BrowserLauncher desktopLauncher,
+                                  BrowserLauncher fallbackLauncher) {
+        if (authorizationUri == null
+                || !"https".equalsIgnoreCase(authorizationUri.getScheme())) {
+            throw new IllegalStateException(
+                    "OIDC authorization URI must use HTTPS.");
+        }
+        LOG.info("Launching external browser for OIDC sign-in at "
+                + authorizationUri.getAuthority() + authorizationUri.getPath());
+        try {
+            desktopLauncher.launch(authorizationUri);
+            return;
+        } catch (Exception primaryFailure) {
+            LOG.warning(
+                    "Desktop.browse failed (" + primaryFailure.getClass().getSimpleName()
+                            + "); attempting fallback browser launch.");
+            try {
+                fallbackLauncher.launch(authorizationUri);
+            } catch (Exception fallbackFailure) {
+                LOG.warning(
+                        "Fallback browser launch failed ("
+                                + fallbackFailure.getClass().getSimpleName() + ").");
+                throw new IllegalStateException(
+                        "The system browser could not be opened.", fallbackFailure);
+            }
+        }
+    }
+
+    private static void browseViaDesktop(URI authorizationUri) throws Exception {
         if (!Desktop.isDesktopSupported()
                 || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
             throw new IllegalStateException(
                     "This desktop environment cannot open the system browser.");
         }
-        try {
+        if (!GraphicsEnvironment.isHeadless() && !SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    Desktop.getDesktop().browse(authorizationUri);
+                } catch (IOException ex) {
+                    throw new java.io.UncheckedIOException(ex);
+                }
+            });
+        } else {
             Desktop.getDesktop().browse(authorizationUri);
-        } catch (IOException ex) {
-            throw new IllegalStateException(
-                    "The system browser could not be opened.", ex);
         }
+    }
+
+    private static void browseViaWindowsShell(URI authorizationUri) throws IOException {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (!os.contains("win")) {
+            throw new IllegalStateException(
+                    "No fallback browser launcher is available for OS: " + os);
+        }
+        new ProcessBuilder("rundll32.exe", "url.dll,FileProtocolHandler",
+                authorizationUri.toString()).start();
     }
 
     private record TokenResponse(

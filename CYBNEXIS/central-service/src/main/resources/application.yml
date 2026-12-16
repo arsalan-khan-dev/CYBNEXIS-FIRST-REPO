@@ -60,6 +60,29 @@ cybnexis:
     max-attempts: 5
     lease-seconds: 60
     max-payload-bytes: 16384
+  detection:
+    brute-force:
+      enabled: true
+      threshold: 5
+      window-seconds: 60
+      cooldown-seconds: 60
+    port-scan:
+      enabled: true
+      threshold: 15
+      window-seconds: 30
+      cooldown-seconds: 60
+    ddos:
+      enabled: true
+      single-threshold: 100
+      global-threshold: 500
+      window-seconds: 10
+      cooldown-seconds: 60
+    sql-injection:
+      enabled: true
+      cooldown-seconds: 60
+    access-policy:
+      enabled: true
+      cooldown-seconds: 60
   security:
     oidc:
       enabled: ${CYBNEXIS_OIDC_ENABLED:false}

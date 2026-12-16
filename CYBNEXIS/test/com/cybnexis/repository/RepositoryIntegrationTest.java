@@ -13,6 +13,7 @@ import com.cybnexis.model.enums.IncidentStatus;
 import com.cybnexis.model.enums.Protocol;
 import com.cybnexis.model.enums.Role;
 import com.cybnexis.model.enums.Severity;
+import com.cybnexis.service.IncidentService;
 import com.cybnexis.util.HashUtil;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -131,6 +132,11 @@ public final class RepositoryIntegrationTest {
             incidents.linkAlert(incident.getId(), alert.getId());
             check(alerts.findBySourceIp(eventIp).size() == 1,
                     "alert remains queryable after incident relationship");
+            check(queryLong(database, "SELECT COUNT(*) FROM incident_alerts WHERE incident_id="
+                    + incident.getId() + " AND alert_id=" + alert.getId()) == 1,
+                    "incident-alert relationship persists");
+            check(queryString(database, "SELECT status FROM alerts WHERE id=" + alert.getId())
+                    .equals(AlertStatus.LINKED.name()), "linked alert status persists");
 
             Evidence evidenceRecord = new Evidence();
             evidenceRecord.setIncidentId(incident.getId());
@@ -142,14 +148,50 @@ public final class RepositoryIntegrationTest {
             evidenceRecord.setCollectedBy(user.getId());
             evidence.save(evidenceRecord);
             check(evidenceRecord.getId() > 0, "evidence insert returns generated key");
-            check(!evidence.findByIncident(incident.getId()).isEmpty(),
-                    "evidence repository reads records by incident");
+            var incidentEvidence = evidence.findByIncident(incident.getId());
+            check(incidentEvidence.size() == 1
+                            && incidentEvidence.get(0).getId() == evidenceRecord.getId()
+                            && incidentEvidence.get(0).getSourceEventId() == event.getId()
+                            && incidentEvidence.get(0).getCollectedBy() == user.getId()
+                            && incidentEvidence.get(0).getCollectedAt() != null,
+                    "evidence incident, source event, collector, and collection history persist");
 
-            incident.setStatus(IncidentStatus.RESOLVED);
-            incident.setResolutionNotes("Repository integration resolution");
-            incidents.update(incident);
-            check(incidents.findById(incident.getId()).getStatus() == IncidentStatus.RESOLVED,
-                    "incident status update persists");
+            IncidentService incidentService = new IncidentService(incidents);
+            expect(IllegalStateException.class, () -> incidentService.updateStatus(
+                    incident.getId(), IncidentStatus.RESOLVED,
+                    "Invalid direct resolution", user),
+                    "service rejects an invalid incident transition");
+            incidentService.updateStatus(incident.getId(), IncidentStatus.INVESTIGATING,
+                    null, user);
+            incidentService.updateStatus(incident.getId(), IncidentStatus.RESOLVED,
+                    "Repository integration resolution", user);
+            Incident persistedIncident = incidents.findById(incident.getId());
+            check(persistedIncident.getStatus() == IncidentStatus.RESOLVED,
+                    "valid incident status transitions persist");
+            check(persistedIncident.getUpdatedAt() != null,
+                    "incident transition updates its timestamp");
+            var statusHistory = audits.findIncidentStatusHistory(incident.getId());
+            check(statusHistory.size() == 2
+                            && statusHistory.get(0).getUserId() == user.getId()
+                            && username.equals(statusHistory.get(0).getUsername())
+                            && statusHistory.get(0).getTimestamp() != null
+                            && statusHistory.get(0).getDetail().contains("OPEN to INVESTIGATING")
+                            && statusHistory.get(1).getDetail().contains("INVESTIGATING to RESOLVED")
+                            && statusHistory.get(1).getDetail().contains("Repository integration resolution"),
+                    "transition audit history persists in order with actor, timestamp, and details");
+
+            Incident closedAlertIncident = new Incident();
+            closedAlertIncident.setTitle("Closed alert link fixture");
+            closedAlertIncident.setSeverity(Severity.HIGH);
+            closedAlertIncident.setStatus(IncidentStatus.OPEN);
+            incidents.save(closedAlertIncident);
+            alerts.updateStatus(alert.getId(), AlertStatus.CLOSED);
+            expect(SQLException.class, () -> incidents.linkAlert(
+                    closedAlertIncident.getId(), alert.getId()),
+                    "closed alert cannot be linked to an incident");
+            check(queryLong(database, "SELECT COUNT(*) FROM incident_alerts WHERE incident_id="
+                    + closedAlertIncident.getId() + " AND alert_id=" + alert.getId()) == 0,
+                    "rejected closed-alert link leaves no relationship");
 
             User duplicate = new User();
             duplicate.setUsername(username);
@@ -287,6 +329,28 @@ public final class RepositoryIntegrationTest {
             } finally {
                 database.releaseConnection(connection);
             }
+        }
+    }
+
+    private static long queryLong(DatabaseManager database, String sql) throws SQLException {
+        Connection connection = database.getConnection();
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             var result = statement.executeQuery()) {
+            result.next();
+            return result.getLong(1);
+        } finally {
+            database.releaseConnection(connection);
+        }
+    }
+
+    private static String queryString(DatabaseManager database, String sql) throws SQLException {
+        Connection connection = database.getConnection();
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             var result = statement.executeQuery()) {
+            result.next();
+            return result.getString(1);
+        } finally {
+            database.releaseConnection(connection);
         }
     }
 

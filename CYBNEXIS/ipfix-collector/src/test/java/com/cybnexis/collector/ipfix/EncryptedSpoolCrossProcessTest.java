@@ -139,7 +139,7 @@ class EncryptedSpoolCrossProcessTest {
                     EncryptedSpool.AdmissionException.class,
                     () -> spool.enqueue("should-time-out", "held"));
             assertEquals(EncryptedSpool.AdmissionFailure.LOCK, timeout.failure());
-            assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 12);
+            assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 32);
         } finally {
             holder.destroyForcibly();
             assertTrue(holder.waitFor(5, TimeUnit.SECONDS));

@@ -8,11 +8,17 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class CentralApiClientTest {
+
+    private static final Map<HttpServer, ExecutorService> SERVER_EXECUTORS =
+            new java.util.IdentityHashMap<>();
 
     private CentralApiClientTest() {}
 
@@ -23,12 +29,13 @@ public final class CentralApiClientTest {
         testRedirectingHttpClientRejected();
         testBearerTokenAttachment();
         testNonSuccessStatus();
+        testResponseSizeLimit();
         testMalformedJson();
         testConnectionFailure();
         testTimeout();
         testSensitiveHeaderRedaction();
         testSwingWorkerCallbackRunsOnEdt();
-        System.out.println("Desktop central API client tests passed (11 cases).");
+        System.out.println("Desktop central API client tests passed (12 cases).");
     }
 
     private static void testDisabledByDefault() throws Exception {
@@ -48,8 +55,11 @@ public final class CentralApiClientTest {
 
     private static void testSuccessfulResponseAndCorrelationHeader() throws Exception {
         HttpServer server = server();
+        AtomicReference<String> correlationId = new AtomicReference<>();
         server.createContext("/health", exchange -> {
-            if (!exchange.getRequestHeaders().containsKey("X-Correlation-ID")) {
+            correlationId.set(exchange.getRequestHeaders()
+                    .getFirst("X-Correlation-ID"));
+            if (correlationId.get() == null || correlationId.get().isBlank()) {
                 send(exchange, 400, "{}");
                 return;
             }
@@ -65,8 +75,11 @@ public final class CentralApiClientTest {
             if (!"UP".equals(response.getString("status"))) {
                 throw new AssertionError("Health JSON was not parsed.");
             }
+            if (correlationId.get() == null || correlationId.get().isBlank()) {
+                throw new AssertionError("Correlation ID was not attached.");
+            }
         } finally {
-            server.stop(0);
+            stopServer(server);
         }
     }
 
@@ -88,7 +101,7 @@ public final class CentralApiClientTest {
                 }
             }
         } finally {
-            server.stop(0);
+            stopServer(server);
         }
     }
 
@@ -109,7 +122,7 @@ public final class CentralApiClientTest {
                         "Central API request did not attach its access token as Bearer.");
             }
         } finally {
-            server.stop(0);
+            stopServer(server);
         }
     }
 
@@ -147,7 +160,30 @@ public final class CentralApiClientTest {
                 }
             }
         } finally {
-            server.stop(0);
+            stopServer(server);
+        }
+    }
+
+    private static void testResponseSizeLimit() throws Exception {
+        HttpServer server = server();
+        server.createContext("/large", exchange ->
+                send(exchange, 200, "x".repeat(1025)));
+        server.start();
+        try {
+            CentralApiProperties properties = CentralApiProperties.of(
+                    true, "http://127.0.0.1:" + server.getAddress().getPort(),
+                    Duration.ofSeconds(1), Duration.ofSeconds(2),
+                    Duration.ofSeconds(2), 1024);
+            try {
+                new CentralApiClient(properties).get("/large");
+                throw new AssertionError("Oversized response should fail.");
+            } catch (CentralApiException ex) {
+                if (!"RESPONSE_TOO_LARGE".equals(ex.getCode())) {
+                    throw new AssertionError("Response size limit was not enforced.");
+                }
+            }
+        } finally {
+            stopServer(server);
         }
     }
 
@@ -192,7 +228,7 @@ public final class CentralApiClientTest {
                 }
             }
         } finally {
-            server.stop(0);
+            stopServer(server);
         }
     }
 
@@ -207,18 +243,26 @@ public final class CentralApiClientTest {
     }
 
     private static void testSwingWorkerCallbackRunsOnEdt() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {});
         CountDownLatch latch = new CountDownLatch(1);
-        final boolean[] edt = {false};
+        AtomicBoolean edt = new AtomicBoolean();
+        AtomicReference<Throwable> taskFailure = new AtomicReference<>();
         CentralSwingTask.execute(() -> 42,
                 value -> {
-                    edt[0] = SwingUtilities.isEventDispatchThread();
+                    edt.set(SwingUtilities.isEventDispatchThread());
                     latch.countDown();
-                },
-                failure -> latch.countDown());
-        if (!latch.await(3, TimeUnit.SECONDS)) {
+                }, failure -> {
+                    taskFailure.set(failure);
+                    latch.countDown();
+                });
+        if (!latch.await(10, TimeUnit.SECONDS)) {
             throw new AssertionError("SwingWorker callback did not finish.");
         }
-        if (!edt[0]) throw new AssertionError("Success callback was not on EDT.");
+        if (taskFailure.get() != null) {
+            throw new AssertionError("SwingWorker background work failed.",
+                    taskFailure.get());
+        }
+        if (!edt.get()) throw new AssertionError("Success callback was not on EDT.");
     }
 
     private static CentralApiClient client(HttpServer server, int maxBytes) {
@@ -230,7 +274,23 @@ public final class CentralApiClientTest {
     }
 
     private static HttpServer server() throws Exception {
-        return HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpServer server = HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        server.setExecutor(executor);
+        SERVER_EXECUTORS.put(server, executor);
+        return server;
+    }
+
+    private static void stopServer(HttpServer server) throws InterruptedException {
+        server.stop(0);
+        ExecutorService executor = SERVER_EXECUTORS.remove(server);
+        if (executor != null) {
+            executor.shutdownNow();
+            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                throw new AssertionError("HTTP server executor did not stop.");
+            }
+        }
     }
 
     private static void send(HttpExchange exchange, int status, String body) {

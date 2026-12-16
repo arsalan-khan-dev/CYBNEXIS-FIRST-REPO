@@ -101,3 +101,32 @@ Phase 11 — Integration:                COMPLETED (all panels wired to engine)
 - IP blocking is 100% simulated — no OS/firewall calls
 - Detection results labelled "potential threat", never "confirmed attack"
 - Event generator must support repeatable named scenarios (stored in DB or JSON files)
+
+## Reporting Behavior
+- Alert and incident CSV exports include every record returned by their services;
+  the status filters in the alerts/incidents panels do not restrict these exports.
+- CSV text cells share spreadsheet-formula neutralization and RFC-style quoting;
+  generated PDF/plain-text summaries do not include per-record source provenance.
+- PDF/plain-text generated-at timestamps include the system UTC offset; CSV/PDF
+  filenames use high-precision local timestamps. Exported record timestamps
+  retain their source `LocalDateTime` representation and no timezone/offset.
+- Report disclaimers describe potential detections and unknown provenance without
+  claiming that all underlying events are simulated or confirmed attacks.
+
+## 2026-12-06 Master Completion Update
+- Batch 34 Central JAR remains live on `127.0.0.1:8445`, PID `42704`, with SHA-256
+  `2B915F0D085FF63B987BEFD6FABCA4B83674497654F9A9666C33B1896A635352`.
+- Batch 34 live Central/JAR/deployment evidence is in
+  `CYBNEXIS-BATCH34-HOME-DEPLOYMENT-ACCEPTANCE.md`.
+- Central Maven suite passed `137` tests with `7` Testcontainers/Docker skips.
+- Targeted processing/detection suite passed `52/52`.
+- Collector flakiness-sensitive rerun passed `25/25`.
+- Desktop JDK 17 package compilation passed, but the desktop full suite stopped at
+  `CentralApiClientTest.testSuccessfulResponseAndCorrelationHeader` due to a
+  loopback request timeout.
+- Fresh runtime snapshots retained `UNKNOWN` provenance and zero REAL/simulation
+  origin; counts vary while the passive Host Observer continues.
+- Central has an expanded Spring Boot API, MySQL persistence, OIDC/RBAC, and
+  collector ingestion modules in addition to the original Java Swing desktop.
+- Genuine authorized exporter qualification remains BLOCKED; no REAL provenance
+  has been fabricated.

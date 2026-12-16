@@ -2,6 +2,7 @@ package com.cybnexis.repository;
 
 import com.cybnexis.config.DatabaseManager;
 import com.cybnexis.model.Incident;
+import com.cybnexis.model.User;
 import com.cybnexis.model.enums.IncidentStatus;
 import com.cybnexis.model.enums.Severity;
 import com.cybnexis.util.DateUtil;
@@ -38,18 +39,69 @@ public class IncidentRepository {
     }
 
     public void update(Incident inc) throws SQLException {
-        String sql = "UPDATE incidents SET title=?,description=?,severity=?,status=?,investigator_id=?,resolution_notes=?,updated_at=NOW() WHERE id=?";
+        String sql = "UPDATE incidents SET title=?,description=?,severity=?,investigator_id=?,resolution_notes=?,updated_at=NOW(3) WHERE id=?";
         Connection conn = database().getConnection();
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, inc.getTitle());
             ps.setString(2, inc.getDescription());
             ps.setString(3, inc.getSeverity().name());
-            ps.setString(4, inc.getStatus().name());
-            if (inc.getInvestigatorId() != null) ps.setInt(5, inc.getInvestigatorId()); else ps.setNull(5, Types.INTEGER);
-            ps.setString(6, inc.getResolutionNotes());
-            ps.setLong(7, inc.getId());
+            if (inc.getInvestigatorId() != null) ps.setInt(4, inc.getInvestigatorId()); else ps.setNull(4, Types.INTEGER);
+            ps.setString(5, inc.getResolutionNotes());
+            ps.setLong(6, inc.getId());
             if (ps.executeUpdate() != 1) throw new SQLException("Incident update affected no row.");
         } finally { database().releaseConnection(conn); }
+    }
+
+    public void transitionStatus(long incidentId, IncidentStatus expectedStatus,
+                                 IncidentStatus targetStatus, String notes,
+                                 User performer) throws SQLException {
+        if (incidentId <= 0 || expectedStatus == null || targetStatus == null || performer == null
+                || performer.getId() <= 0 || performer.getUsername() == null) {
+            throw new IllegalArgumentException("Incident transition and actor details are required.");
+        }
+        Connection conn = database().getConnection();
+        try {
+            conn.setAutoCommit(false);
+            String updateSql = "UPDATE incidents SET status=?,resolution_notes=?,updated_at=NOW(3) "
+                    + "WHERE id=? AND status=?";
+            try (PreparedStatement ps = conn.prepareStatement(updateSql)) {
+                ps.setString(1, targetStatus.name());
+                ps.setString(2, notes);
+                ps.setLong(3, incidentId);
+                ps.setString(4, expectedStatus.name());
+                if (ps.executeUpdate() != 1) {
+                    throw new SQLException("Incident status changed concurrently or incident does not exist.");
+                }
+            }
+            String auditSql = "INSERT INTO audit_logs "
+                    + "(user_id,username,action,target_type,target_id,detail) "
+                    + "VALUES (?,?,?,?,?,?)";
+            try (PreparedStatement ps = conn.prepareStatement(auditSql)) {
+                ps.setInt(1, performer.getId());
+                ps.setString(2, performer.getUsername());
+                ps.setString(3, "INCIDENT_STATUS_CHANGED");
+                ps.setString(4, "INCIDENT");
+                ps.setString(5, String.valueOf(incidentId));
+                String detail = "Status changed from " + expectedStatus + " to " + targetStatus;
+                if (notes != null && !notes.isBlank()) detail += "; Notes: " + notes;
+                ps.setString(6, detail);
+                ps.executeUpdate();
+            }
+            conn.commit();
+        } catch (SQLException | RuntimeException ex) {
+            try {
+                conn.rollback();
+            } catch (SQLException rollbackException) {
+                ex.addSuppressed(rollbackException);
+            }
+            throw ex;
+        } finally {
+            try {
+                conn.setAutoCommit(true);
+            } finally {
+                database().releaseConnection(conn);
+            }
+        }
     }
 
     public List<Incident> findAll() throws SQLException {
@@ -69,7 +121,8 @@ public class IncidentRepository {
 
     public void linkAlert(long incidentId, long alertId) throws SQLException {
         String sql = "INSERT IGNORE INTO incident_alerts (incident_id,alert_id) "
-                + "SELECT ?,? FROM incidents i JOIN alerts a ON a.id=? WHERE i.id=?";
+                + "SELECT ?,? FROM incidents i JOIN alerts a ON a.id=? "
+                + "WHERE i.id=? AND a.status<>'CLOSED'";
         Connection conn = database().getConnection();
         try {
             conn.setAutoCommit(false);
@@ -91,7 +144,8 @@ public class IncidentRepository {
                 }
             }
             try (PreparedStatement ps = conn.prepareStatement(
-                    "UPDATE alerts SET status='LINKED', updated_at=NOW() WHERE id=?")) {
+                    "UPDATE alerts SET status='LINKED', updated_at=NOW(3) "
+                            + "WHERE id=? AND status<>'CLOSED'")) {
                 ps.setLong(1, alertId);
                 if (ps.executeUpdate() != 1) {
                     throw new SQLException("Alert status update failed while linking the incident.");

@@ -26,7 +26,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -48,11 +52,15 @@ public final class OidcStep2Test {
         testAuthorizationTimeout();
         testTokenExchangeFailureDoesNotExposeResponse();
         testTokenSessionExpiry();
+        testExpiredSessionRefreshesBeforeApiUse();
+        testFailedRefreshClearsSession();
+        testLogoutCannotBeUndoneByInFlightRefresh();
         testInvalidSessionRejected();
         testLogoutClearsSession();
         testLogoutWithoutRevocationEndpointIsUnconfirmed();
         testCentralRoleMapping();
-        System.out.println("Desktop OIDC/PKCE tests passed (14 cases).");
+        testBrowserLaunchFallbackAndSafety();
+        System.out.println("Desktop OIDC/PKCE tests passed (18 cases).");
     }
 
     private static void testPkce() {
@@ -250,6 +258,79 @@ public final class OidcStep2Test {
         }
     }
 
+    private static void testExpiredSessionRefreshesBeforeApiUse() throws Exception {
+        FakeProviderHttpClient provider = new FakeProviderHttpClient(false);
+        OidcSession session = new OidcSession();
+        session.update("expired-access-token", "synthetic-refresh-token",
+                "synthetic-id-token", "test-subject",
+                Instant.now().minusSeconds(1), Set.of("READ_ONLY_AUDITOR"));
+        OidcAuthorizationClient authorizationClient =
+                new OidcAuthorizationClient(enabledProperties(), provider);
+
+        String accessToken = new OidcAccessTokenProvider(
+                session, authorizationClient).get();
+        if (!"synthetic-refreshed-access-token".equals(accessToken)
+                || !"synthetic-rotated-refresh-token".equals(
+                        session.getRefreshToken())
+                || !session.isAuthenticated()
+                || !provider.refreshTokenExchangeValidated.get()) {
+            throw new AssertionError(
+                    "Expired central session did not refresh before API use.");
+        }
+    }
+
+    private static void testFailedRefreshClearsSession() throws Exception {
+        FakeProviderHttpClient provider = new FakeProviderHttpClient(true);
+        OidcSession session = new OidcSession();
+        session.update("expired-access-token", "synthetic-refresh-token",
+                "synthetic-id-token", "test-subject",
+                Instant.now().minusSeconds(1), Set.of());
+        OidcAccessTokenProvider tokenProvider = new OidcAccessTokenProvider(
+                session, new OidcAuthorizationClient(enabledProperties(), provider));
+        try {
+            tokenProvider.get();
+            throw new AssertionError("Failed OIDC refresh returned an access token.");
+        } catch (IllegalStateException expected) {
+            if (session.isAuthenticated() || session.getRefreshToken() != null
+                    || session.getAccessToken() != null) {
+                throw new AssertionError(
+                        "Failed OIDC refresh did not clear the local token session.");
+            }
+        }
+    }
+
+    private static void testLogoutCannotBeUndoneByInFlightRefresh()
+            throws Exception {
+        FakeProviderHttpClient provider = new FakeProviderHttpClient(false);
+        provider.refreshStarted = new CountDownLatch(1);
+        provider.releaseRefresh = new CountDownLatch(1);
+        OidcSession session = new OidcSession();
+        session.update("expired-access-token", "synthetic-refresh-token",
+                "synthetic-id-token", "test-subject",
+                Instant.now().minusSeconds(1), Set.of());
+        OidcAccessTokenProvider tokenProvider = new OidcAccessTokenProvider(
+                session, new OidcAuthorizationClient(enabledProperties(), provider));
+        FutureTask<String> refresh = new FutureTask<>(tokenProvider::get);
+        Thread refreshThread = new Thread(refresh, "oidc-refresh-race-test");
+        refreshThread.start();
+        if (!provider.refreshStarted.await(3, TimeUnit.SECONDS)) {
+            throw new AssertionError("OIDC refresh request did not start.");
+        }
+        session.clear();
+        provider.releaseRefresh.countDown();
+        try {
+            refresh.get(3, TimeUnit.SECONDS);
+            throw new AssertionError("An in-flight refresh restored a logged-out session.");
+        } catch (ExecutionException expected) {
+            if (session.getAccessToken() != null
+                    || session.getRefreshToken() != null
+                    || session.isAuthenticated()) {
+                throw new AssertionError(
+                        "Logout did not win the concurrent refresh race.");
+            }
+        }
+    }
+
     private static void testInvalidSessionRejected() {
         OidcSession session = new OidcSession();
         try {
@@ -326,6 +407,7 @@ public final class OidcStep2Test {
         private final AtomicBoolean authorizationInitiated = new AtomicBoolean();
         private final AtomicBoolean discoveryValidated = new AtomicBoolean();
         private final AtomicBoolean tokenExchangeValidated = new AtomicBoolean();
+        private final AtomicBoolean refreshTokenExchangeValidated = new AtomicBoolean();
         private boolean discoveryIssuerMismatch;
         private boolean sendWrongState;
         private boolean sendAuthorizationError;
@@ -333,6 +415,8 @@ public final class OidcStep2Test {
         private String challenge;
         private String redirectUri;
         private String exchangedRequestBody = "";
+        private CountDownLatch refreshStarted;
+        private CountDownLatch releaseRefresh;
 
         private FakeProviderHttpClient(boolean tokenEndpointFailure)
                 throws Exception {
@@ -395,6 +479,34 @@ public final class OidcStep2Test {
             } else if (request.uri().getPath().equals("/token")) {
                 exchangedRequestBody = readBody(request);
                 Map<String, String> form = parseForm(exchangedRequestBody);
+                if ("refresh_token".equals(form.get("grant_type"))) {
+                    if (refreshStarted != null) {
+                        refreshStarted.countDown();
+                        try {
+                            if (!releaseRefresh.await(3, TimeUnit.SECONDS)) {
+                                throw new IOException(
+                                        "Test refresh was not released.");
+                            }
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            throw new IOException(
+                                    "Test refresh was interrupted.", ex);
+                        }
+                    }
+                    refreshTokenExchangeValidated.set(
+                            "synthetic-refresh-token".equals(form.get("refresh_token"))
+                                    && "desktop-test-client".equals(form.get("client_id"))
+                                    && !form.containsKey("client_secret"));
+                    if (tokenEndpointFailure) {
+                        status = 400;
+                        body = "{\"error\":\"invalid_grant\","
+                                + "\"description\":\"provider-secret-marker\"}";
+                    } else {
+                        body = "{\"access_token\":\"synthetic-refreshed-access-token\","
+                                + "\"refresh_token\":\"synthetic-rotated-refresh-token\","
+                                + "\"token_type\":\"Bearer\",\"expires_in\":300}";
+                    }
+                } else {
                 tokenExchangeValidated.set(
                         "authorization_code".equals(form.get("grant_type"))
                         && "test-code".equals(form.get("code"))
@@ -414,6 +526,7 @@ public final class OidcStep2Test {
                             + "\"refresh_token\":\"synthetic-test-refresh-token\","
                             + "\"token_type\":\"Bearer\",\"expires_in\":300,"
                             + "\"id_token\":\"" + createIdToken(nonce) + "\"}";
+                }
                 }
             } else if (request.uri().getPath().equals("/jwks")) {
                 body = jwks();
@@ -521,6 +634,37 @@ public final class OidcStep2Test {
                                 : URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
             }
             return values;
+        }
+    }
+
+    private static void testBrowserLaunchFallbackAndSafety() {
+        URI httpsAuth = URI.create("https://127.0.0.1:8443/realms/cybnexis/protocol/openid-connect/auth?client_id=cybnexis-desktop");
+        URI httpUnsafe = URI.create("http://127.0.0.1:8080/realms/cybnexis/protocol/openid-connect/auth");
+        try {
+            OidcAuthorizationClient.openSystemBrowser(
+                    httpUnsafe, uri -> {}, uri -> {});
+            throw new AssertionError("Non-HTTPS OIDC authorization URI must be rejected.");
+        } catch (IllegalStateException expected) {
+            // Expected fail-closed HTTPS enforcement.
+        }
+
+        AtomicBoolean fallbackUsed = new AtomicBoolean(false);
+        OidcAuthorizationClient.openSystemBrowser(
+                httpsAuth,
+                uri -> { throw new IOException("Desktop.browse unavailable"); },
+                uri -> fallbackUsed.set(httpsAuth.equals(uri)));
+        if (!fallbackUsed.get()) {
+            throw new AssertionError("Fallback browser launcher was not invoked when Desktop.browse failed.");
+        }
+
+        try {
+            OidcAuthorizationClient.openSystemBrowser(
+                    httpsAuth,
+                    uri -> { throw new IOException("Primary failed"); },
+                    uri -> { throw new IOException("Fallback failed"); });
+            throw new AssertionError("Double failure must throw IllegalStateException.");
+        } catch (IllegalStateException expected) {
+            // Expected explicit error instead of silent failure.
         }
     }
 

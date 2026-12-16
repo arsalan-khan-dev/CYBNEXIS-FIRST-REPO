@@ -41,6 +41,8 @@ public class NetworkMonitorPanel extends JPanel {
     private final JTextArea detailsArea = new JTextArea();
     private final List<CentralEventDto> centralRows = new ArrayList<>();
     private JLabel countLabel;
+    private JButton refreshButton;
+    private long loadGeneration;
     private static final int MAX_ROWS = 300;
 
     public NetworkMonitorPanel(NetworkEventRepository eventRepo) {
@@ -112,17 +114,17 @@ public class NetworkMonitorPanel extends JPanel {
         left.add(title); left.add(sub);
 
         countLabel = UITheme.label("Events: 0", UITheme.FONT_BODY, UITheme.TEXT_SECONDARY);
+        refreshButton = UITheme.ghostButton("Refresh", UIIcons.Name.REFRESH);
+        refreshButton.setEnabled(backendModeRouter == null
+                || backendModeRouter.isLegacy()
+                || backendModeRouter.isCentralOperational());
+        refreshButton.addActionListener(e -> refreshRecent());
         JButton clearBtn = UITheme.ghostButton("Clear View", UIIcons.Name.CLEAR);
-        clearBtn.addActionListener(e -> {
-            model.setRowCount(0);
-            centralRows.clear();
-            detailsArea.setText("Select an event to inspect its stored details.");
-            countLabel.setText("Events: 0");
-        });
+        clearBtn.addActionListener(e -> clearView());
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
-        right.add(countLabel); right.add(clearBtn);
+        right.add(countLabel); right.add(refreshButton); right.add(clearBtn);
 
         p.add(left, BorderLayout.WEST);
         p.add(right, BorderLayout.EAST);
@@ -130,6 +132,7 @@ public class NetworkMonitorPanel extends JPanel {
     }
 
     private void loadRecent() {
+        long generation = ++loadGeneration;
         new SwingWorker<EventRows, Void>() {
             @Override protected EventRows doInBackground() throws Exception {
                 if (useCentral()) {
@@ -161,6 +164,7 @@ public class NetworkMonitorPanel extends JPanel {
                 return new EventRows(events, new ArrayList<>());
             }
             @Override protected void done() {
+                if (isCancelled() || generation != loadGeneration) return;
                 try {
                     EventRows rows = get();
                     model.setRowCount(0);
@@ -184,7 +188,26 @@ public class NetworkMonitorPanel extends JPanel {
                 && !backendModeRouter.isCentralOperational()) {
             return;
         }
+        if (refreshButton != null) refreshButton.setEnabled(true);
         loadRecent();
+    }
+
+    public void clearCentralData() {
+        clearView();
+        detailsArea.setText("Sign in to Central to load event records.");
+        if (refreshButton != null && backendModeRouter != null
+                && backendModeRouter.isCentralRequested()) {
+            refreshButton.setEnabled(false);
+        }
+    }
+
+    private void clearView() {
+        loadGeneration++;
+        model.setRowCount(0);
+        centralRows.clear();
+        table.clearSelection();
+        detailsArea.setText("Select an event to inspect its stored details.");
+        countLabel.setText("Events: 0");
     }
 
     /** Called from DetectionEngine listener — thread-safe. */
@@ -204,16 +227,33 @@ public class NetworkMonitorPanel extends JPanel {
         String sourceLabel = dto == null
                 ? (e.isSimulated() ? "SIMULATION" : "UNKNOWN")
                 : CentralProvenance.from(dto.provenance()).tableLabel();
+        CentralDomainAdapter.HostFlowSummary hostFlow =
+                CentralDomainAdapter.extractHostFlowSummary(dto);
+        Object sourceIpCell = hostFlow != null ? hostFlow.localIp() : e.getSourceIp();
+        Object sourcePortCell = hostFlow != null
+                ? hostFlow.localPort() : Integer.valueOf(e.getSourcePort());
+        Object destIpCell = hostFlow != null ? hostFlow.remoteIp() : e.getDestIp();
+        Object destPortCell = hostFlow != null
+                ? hostFlow.remotePort() : Integer.valueOf(e.getDestPort());
+        Object protocolCell = hostFlow != null && hostFlow.protocol() != null
+                ? hostFlow.protocol() : e.getProtocol();
+        String detailCell = e.getRequestDetail();
+        if (hostFlow != null
+                && dto.protocolContext() instanceof CentralProtocolContextDto.Syslog syslog
+                && syslog.originalMessage() != null
+                && !syslog.originalMessage().isBlank()) {
+            detailCell = "HOST_TCP_CONN: " + syslog.originalMessage().trim();
+        }
         model.addRow(new Object[]{
             e.getTimestamp() != null ? e.getTimestamp().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss.SSS")) : "",
-            e.getSourceIp(),
-            e.getSourcePort(),
-            e.getDestIp(),
-            e.getDestPort(),
-            e.getProtocol(),
+            sourceIpCell,
+            sourcePortCell,
+            destIpCell,
+            destPortCell,
+            protocolCell,
             e.getEventType(),
             sourceLabel,
-            truncate(e.getRequestDetail(), 80)
+            truncate(detailCell, 80)
         });
         centralRows.add(dto);
         // Auto-scroll to bottom

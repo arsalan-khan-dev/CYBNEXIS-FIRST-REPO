@@ -47,6 +47,19 @@ public class AuditRepository {
         } finally { db.releaseConnection(conn); }
     }
 
+    public List<AuditLog> findIncidentStatusHistory(long incidentId) throws SQLException {
+        if (incidentId <= 0) throw new IllegalArgumentException("A valid incident ID is required.");
+        String sql = "SELECT * FROM audit_logs WHERE action=? AND target_type=? AND target_id=? "
+                + "ORDER BY timestamp,id";
+        Connection conn = db.getConnection();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, "INCIDENT_STATUS_CHANGED");
+            ps.setString(2, "INCIDENT");
+            ps.setString(3, String.valueOf(incidentId));
+            return map(ps.executeQuery());
+        } finally { db.releaseConnection(conn); }
+    }
+
     private List<AuditLog> map(ResultSet rs) throws SQLException {
         List<AuditLog> list = new ArrayList<>();
         while (rs.next()) {

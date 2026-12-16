@@ -253,3 +253,38 @@ LoginDialog
 - UI updates only on EDT via SwingUtilities.invokeLater()
 - DetectionEngine runs on a scheduled ScheduledExecutorService (1-second tick)
 - Live dashboard refreshes every 2 seconds via Timer
+
+## 10. Reporting and Provenance
+- `CSVExporter` writes alert, incident, and audit-log text cells through the
+  shared spreadsheet-formula neutralizer before CSV quoting.
+- The Central-only desktop exposes Reports alongside incident, event and
+  forensics views. Central alert/incident/forensic-event exports use severity,
+  status and inclusive ISO date filters and fetch records through read-only,
+  authenticated API pagination; report actions do not mutate the database.
+- CSV exports include generation and record timestamps, severity, and source
+  provenance where the central record provides it. Formula-like text is
+  neutralized before quoting. Forensic event exports include SHA-256 over
+  explicitly listed canonical event metadata, not an asserted payload hash.
+- Evidence CSV includes collection time and provenance identifiers, stored and
+  current file SHA-256 values, and an integrity result. A hash comparison
+  establishes byte integrity only; it does not prove authenticity or legal
+  admissibility.
+- PDF reports contain filtered record details and a generated-at timestamp
+  including a UTC offset. They fall back to UTF-8 plain text if OpenPDF is
+  unavailable. Tests write generated artifacts only under `build/test-work`.
+
+## 11. Expanded Batch 34 Runtime Architecture
+
+- Desktop: Java 17 Swing application, with Central/OIDC integration in
+  `com.cybnexis.integration`.
+- Central: Spring Boot 3.4.1 service on loopback HTTPS `127.0.0.1:8445`.
+- Identity: Keycloak 26.8.2 OIDC on `127.0.0.1:8443`.
+- Database: MySQL 8.4.9 on `127.0.0.1:3306/cybnexis_local`.
+- Collector: Syslog UDP on `127.0.0.1:5514`, with Central mTLS delivery and
+  encrypted spool/replay.
+- Observer: passive host-local IPv4 TCP metadata, normalized and delivered as
+  UNKNOWN provenance.
+- Deployment: Central JAR checksum
+  `2B915F0D085FF63B987BEFD6FABCA4B83674497654F9A9666C33B1896A635352`.
+- Final runtime proof and remaining qualification gaps are recorded in the
+  master completion and real-home acceptance reports.

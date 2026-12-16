@@ -35,7 +35,7 @@ public final class BackendModeConfiguration {
 
         String value = environmentMode;
         if (value == null || value.isBlank()) {
-            value = properties.getProperty("backend.mode", "LEGACY");
+            value = properties.getProperty("backend.mode", "CENTRAL");
         }
         try {
             BackendMode mode = BackendMode.valueOf(

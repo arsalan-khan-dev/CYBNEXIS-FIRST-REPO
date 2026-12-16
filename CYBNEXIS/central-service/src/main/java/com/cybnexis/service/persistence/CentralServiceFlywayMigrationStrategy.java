@@ -19,7 +19,8 @@ public class CentralServiceFlywayMigrationStrategy implements FlywayMigrationStr
             Set.of(HISTORY_TABLE, "service_deployment", "central_alerts",
                     "central_incidents", "central_incident_alert_links",
                     "central_audit_events", "central_events",
-                    "central_event_processing", "central_detection_results");
+                    "central_event_processing", "central_detection_results",
+                    "oidc_session_cutoff");
 
     private final DataSource dataSource;
 

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -87,7 +88,10 @@ public final class OidcCallbackServer implements AutoCloseable {
             Map<String, String> parameters =
                     result.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             String state = parameters.get("state");
-            if (state == null || !state.equals(expectedState)) {
+            if (state == null || expectedState == null
+                    || !MessageDigest.isEqual(
+                            state.getBytes(StandardCharsets.UTF_8),
+                            expectedState.getBytes(StandardCharsets.UTF_8))) {
                 throw new IllegalStateException(
                         "OIDC state validation failed.");
             }

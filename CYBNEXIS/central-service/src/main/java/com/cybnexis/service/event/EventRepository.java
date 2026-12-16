@@ -28,18 +28,23 @@ public class EventRepository {
     public Optional<CentralEvent> findByDeduplicationKey(
             String deploymentId, String deduplicationKey,
             EventSourceKind sourceKind, String eventType,
-            EventIngestionProtocol ingestionProtocol) {
+            EventIngestionProtocol ingestionProtocol, String collectorId) {
         String collectorIdentityPredicate =
                 ingestionProtocol == EventIngestionProtocol.EVENT_API
                         ? "collector_id IS NULL"
-                        : "collector_id IS NOT NULL";
+                        : "collector_id=?";
+        Object[] parameters = ingestionProtocol == EventIngestionProtocol.EVENT_API
+                ? new Object[] {deploymentId, deduplicationKey,
+                        sourceKind.name(), eventType}
+                : new Object[] {deploymentId, deduplicationKey,
+                        sourceKind.name(), eventType, collectorId};
         return jdbcTemplate.query(
                 "SELECT * FROM central_events "
                         + "WHERE deployment_id=? AND deduplication_key=? "
                         + "AND source_kind=? AND event_type=? AND "
                         + collectorIdentityPredicate,
                 (rs, rowNum) -> map(rs),
-                deploymentId, deduplicationKey, sourceKind.name(), eventType)
+                parameters)
                 .stream().findFirst();
     }
 
@@ -153,6 +158,34 @@ public class EventRepository {
                 String.class, eventId);
     }
 
+    public EventInspectionPayload findInspectionPayload(long eventId) {
+        return jdbcTemplate.query(
+                        "SELECT message, structured_attributes "
+                                + "FROM central_events WHERE id=?",
+                        (rs, rowNum) -> new EventInspectionPayload(
+                                rs.getString("message"),
+                                rs.getString("structured_attributes")),
+                        eventId)
+                .stream()
+                .findFirst()
+                .orElse(EventInspectionPayload.EMPTY);
+    }
+
+    public String findCorrelationKey(long eventId) {
+        return jdbcTemplate.query(
+                        "SELECT deployment_id, source_address FROM central_events WHERE id=?",
+                        (rs, rowNum) -> {
+                            String dep = rs.getString("deployment_id");
+                            String src = rs.getString("source_address");
+                            return (dep == null ? "" : dep) + "|"
+                                    + (src == null ? "" : src.trim());
+                        },
+                        eventId)
+                .stream()
+                .findFirst()
+                .orElse("");
+    }
+
     public List<CentralEvent> findPage(String deploymentId, Long beforeId, int limit) {
         if (beforeId == null) {
             return jdbcTemplate.query(
@@ -183,7 +216,7 @@ public class EventRepository {
                 "SELECT p.event_id FROM central_event_processing p "
                         + "WHERE (p.status='QUEUED' "
                         + "OR (p.status='RETRY_SCHEDULED' AND p.next_attempt_at <= ?) "
-                        + "OR (p.status='PROCESSING' AND p.lease_until < ?)) "
+                        + "OR (p.status='PROCESSING' AND p.lease_until <= ?)) "
                         + "ORDER BY p.event_id LIMIT ?",
                 (rs, rowNum) -> rs.getLong("event_id"),
                 timestamp, timestamp, limit);
@@ -201,7 +234,9 @@ public class EventRepository {
                 Timestamp.from(leaseUntil), eventId, Timestamp.from(now));
         if (claimed != 1) return false;
         if (jdbcTemplate.update(
-                "UPDATE central_events SET status='PROCESSING' WHERE id=?",
+                "UPDATE central_events SET status='PROCESSING' "
+                        + "WHERE id=? AND status IN "
+                        + "('QUEUED','RETRY_SCHEDULED','PROCESSING')",
                 eventId) != 1) {
             throw new IllegalStateException(
                     "Claimed event processing row has no event record.");
@@ -209,13 +244,26 @@ public class EventRepository {
         return true;
     }
 
-    public void markProcessed(long eventId) {
+    @Transactional
+    public boolean ownsClaim(long eventId, Instant leaseUntil) {
+        return !jdbcTemplate.query(
+                        "SELECT event_id FROM central_event_processing "
+                                + "WHERE event_id=? AND status='PROCESSING' "
+                                + "AND lease_until=? FOR UPDATE",
+                        (rs, rowNum) -> rs.getLong("event_id"),
+                        eventId, Timestamp.from(leaseUntil))
+                .isEmpty();
+    }
+
+    @Transactional
+    public void markProcessed(long eventId, Instant leaseUntil) {
         if (jdbcTemplate.update(
                 "UPDATE central_event_processing "
                         + "SET status='PROCESSED', lease_until=NULL, "
                         + "processed_at=CURRENT_TIMESTAMP(6), last_error_code=NULL "
-                        + "WHERE event_id=?",
-                eventId) != 1
+                        + "WHERE event_id=? AND status='PROCESSING' "
+                        + "AND lease_until=?",
+                eventId, Timestamp.from(leaseUntil)) != 1
                 || jdbcTemplate.update(
                         "UPDATE central_events SET status='PROCESSED' "
                                 + "WHERE id=? AND status='PROCESSING'",
@@ -227,23 +275,35 @@ public class EventRepository {
 
     @Transactional
     public void markRetry(long eventId, String errorCode,
-                          Instant nextAttemptAt, int maxAttempts) {
-        Integer attempts = jdbcTemplate.queryForObject(
-                "SELECT attempt_count FROM central_event_processing WHERE event_id=?",
-                Integer.class, eventId);
-        int count = attempts == null ? 1 : attempts;
+                          Instant nextAttemptAt, int maxAttempts,
+                          Instant leaseUntil) {
+        Integer attempts = jdbcTemplate.query(
+                "SELECT attempt_count FROM central_event_processing "
+                        + "WHERE event_id=? AND status='PROCESSING' AND lease_until=?",
+                (rs, rowNum) -> rs.getInt("attempt_count"),
+                eventId, Timestamp.from(leaseUntil))
+                .stream().findFirst().orElse(null);
+        if (attempts == null) return;
+        int count = attempts;
         String status = count >= maxAttempts ? "FAILED" : "RETRY_SCHEDULED";
-        jdbcTemplate.update(
+        int updated = jdbcTemplate.update(
                 "UPDATE central_event_processing "
                         + "SET status=?, retry_count=retry_count+1, "
                         + "next_attempt_at=?, lease_until=NULL, "
                         + "last_error_code=?, last_error_at=CURRENT_TIMESTAMP(6) "
-                        + "WHERE event_id=?",
-                status, Timestamp.from(nextAttemptAt), errorCode, eventId);
-        jdbcTemplate.update(
-                "UPDATE central_events SET status=? WHERE id=?",
+                        + "WHERE event_id=? AND status='PROCESSING' "
+                        + "AND lease_until=?",
+                status, Timestamp.from(nextAttemptAt), errorCode, eventId,
+                Timestamp.from(leaseUntil));
+        if (updated == 0) return;
+        if (jdbcTemplate.update(
+                "UPDATE central_events SET status=? "
+                        + "WHERE id=? AND status='PROCESSING'",
                 count >= maxAttempts ? "FAILED" : "RETRY_SCHEDULED",
-                eventId);
+                eventId) != 1) {
+            throw new IllegalStateException(
+                    "Event processing state could not be retried consistently.");
+        }
     }
 
     public int insertDetection(long eventId, String deploymentId, String ruleCode,

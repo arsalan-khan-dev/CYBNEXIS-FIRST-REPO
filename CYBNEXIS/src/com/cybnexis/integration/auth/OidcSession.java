@@ -12,6 +12,7 @@ public final class OidcSession {
     private String idToken;
     private String subject;
     private Instant expiresAt;
+    private long revision;
     private final Set<String> roles = new LinkedHashSet<>();
 
     public synchronized void update(String accessToken, String refreshToken,
@@ -23,13 +24,8 @@ public final class OidcSession {
             throw new IllegalArgumentException(
                     "A valid access token, subject, and expiry are required.");
         }
-        this.accessToken = accessToken;
-        this.refreshToken = refreshToken;
-        this.idToken = idToken;
-        this.subject = subject;
-        this.expiresAt = expiresAt;
-        this.roles.clear();
-        if (roles != null) this.roles.addAll(roles);
+        replace(accessToken, refreshToken, idToken, subject, expiresAt, roles);
+        revision++;
     }
 
     public void replaceWith(OidcSession source) {
@@ -83,6 +79,7 @@ public final class OidcSession {
         subject = null;
         expiresAt = null;
         roles.clear();
+        revision++;
     }
 
     public synchronized boolean isAuthenticated() {
@@ -96,7 +93,60 @@ public final class OidcSession {
                 subject, expiresAt, new LinkedHashSet<>(roles));
     }
 
+    synchronized RefreshSnapshot refreshSnapshot() {
+        return new RefreshSnapshot(revision, accessToken, refreshToken, idToken,
+                subject, expiresAt, new LinkedHashSet<>(roles));
+    }
+
+    synchronized boolean updateIfUnchanged(long expectedRevision,
+                                           String accessToken,
+                                           String refreshToken,
+                                           String idToken,
+                                           String subject,
+                                           Instant expiresAt,
+                                           Set<String> roles) {
+        if (revision != expectedRevision) return false;
+        if (accessToken == null || accessToken.isBlank()
+                || subject == null || subject.isBlank()
+                || expiresAt == null) {
+            throw new IllegalArgumentException(
+                    "A valid access token, subject, and expiry are required.");
+        }
+        replace(accessToken, refreshToken, idToken, subject, expiresAt, roles);
+        revision++;
+        return true;
+    }
+
+    synchronized boolean clearIfUnchanged(long expectedRevision) {
+        if (revision != expectedRevision) return false;
+        accessToken = null;
+        refreshToken = null;
+        idToken = null;
+        subject = null;
+        expiresAt = null;
+        roles.clear();
+        revision++;
+        return true;
+    }
+
+    private void replace(String accessToken, String refreshToken,
+                         String idToken, String subject, Instant expiresAt,
+                         Set<String> roles) {
+        this.accessToken = accessToken;
+        this.refreshToken = refreshToken;
+        this.idToken = idToken;
+        this.subject = subject;
+        this.expiresAt = expiresAt;
+        this.roles.clear();
+        if (roles != null) this.roles.addAll(roles);
+    }
+
     private record SessionSnapshot(String accessToken, String refreshToken,
                                    String idToken, String subject,
                                    Instant expiresAt, Set<String> roles) {}
+
+    record RefreshSnapshot(long revision, String accessToken,
+                           String refreshToken, String idToken,
+                           String subject, Instant expiresAt,
+                           Set<String> roles) {}
 }

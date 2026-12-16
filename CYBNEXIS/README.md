@@ -15,20 +15,24 @@ The central service is independent of the Swing/Ant application:
 
 ```powershell
 cd central-service
-C:\Tools\apache-maven-3.9.9\bin\mvn.cmd clean test
-C:\Tools\apache-maven-3.9.9\bin\mvn.cmd clean package
+mvn clean test
+mvn clean package
 java -jar target\cybnexis-central-service-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
 ```
 
 See [central-service/README.md](central-service/README.md) for configuration and
-health endpoint details.
+health endpoint details, [ipfix-collector/README.md](ipfix-collector/README.md)
+for collector builds (`mvn package`, `mvn -Pnetflow-v9 package`, `mvn -Psyslog package`),
+and [docs/CYBNEXIS-FINAL-RELEASE-REPORT.md](docs/CYBNEXIS-FINAL-RELEASE-REPORT.md)
+for the Batch 32 consolidated local-development release qualification report.
 
 ### Prerequisites
 | Requirement | Version |
 |---|---|
-| Java JDK | 17 or later |
+| Java JDK | 17 (desktop) and 21 (central service and collectors) |
 | Apache Ant | 1.10+ |
-| MySQL | 8.x |
+| Apache Maven | 3.9+ |
+| MySQL | 8.4 LTS (or validated MariaDB 10.4.32) |
 | NetBeans IDE | 18+ (optional, for IDE workflow) |
 
 ### 1 — Download Required Libraries

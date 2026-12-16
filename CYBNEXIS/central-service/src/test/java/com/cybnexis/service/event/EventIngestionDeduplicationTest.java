@@ -27,7 +27,8 @@ class EventIngestionDeduplicationTest {
     void scopesSameCallerKeyByProtocolIdentity() {
         EventRepository repository = mock(EventRepository.class);
         when(repository.findByDeduplicationKey(
-                anyString(), anyString(), any(), anyString(), any()))
+                anyString(), anyString(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class)))
                 .thenReturn(Optional.empty());
         EventIngestionService service = service(repository);
 
@@ -41,7 +42,8 @@ class EventIngestionDeduplicationTest {
         var keys = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(repository, times(6))
                 .findByDeduplicationKey(
-                        eq("deployment-test"), keys.capture(), any(), anyString(), any());
+                        eq("deployment-test"), keys.capture(), any(), anyString(), any(),
+                        org.mockito.ArgumentMatchers.nullable(String.class));
         assertNotEquals(keys.getAllValues().get(0), keys.getAllValues().get(2));
         assertNotEquals(keys.getAllValues().get(0), keys.getAllValues().get(4));
         assertNotEquals(keys.getAllValues().get(2), keys.getAllValues().get(4));
@@ -51,7 +53,8 @@ class EventIngestionDeduplicationTest {
     void replaysSameProtocolAndKeyAsDuplicate() {
         EventRepository repository = mock(EventRepository.class);
         when(repository.findByDeduplicationKey(
-                anyString(), anyString(), any(), anyString(), any()))
+                anyString(), anyString(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class)))
                 .thenReturn(
                         Optional.empty(), Optional.empty(), Optional.of(existingEvent()));
         EventIngestionService service = service(repository);
@@ -70,7 +73,8 @@ class EventIngestionDeduplicationTest {
     void recognizesExistingLegacyDeduplicationKeyWithinTheSameProtocol() {
         EventRepository repository = mock(EventRepository.class);
         when(repository.findByDeduplicationKey(
-                anyString(), anyString(), any(), anyString(), any()))
+                anyString(), anyString(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class)))
                 .thenReturn(Optional.empty(), Optional.of(existingEvent()));
         EventIngestionService service = service(repository);
 
@@ -80,7 +84,8 @@ class EventIngestionDeduplicationTest {
 
         assertEquals(1, result.duplicateCount());
         verify(repository, times(2)).findByDeduplicationKey(
-                anyString(), anyString(), any(), anyString(), any());
+                anyString(), anyString(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class));
         verifyNoMoreInteractions(repository);
     }
 
@@ -88,7 +93,8 @@ class EventIngestionDeduplicationTest {
     void keepsDifferentKeysDistinctWithinOneProtocol() {
         EventRepository repository = mock(EventRepository.class);
         when(repository.findByDeduplicationKey(
-                anyString(), anyString(), any(), anyString(), any()))
+                anyString(), anyString(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class)))
                 .thenReturn(Optional.empty());
         EventIngestionService service = service(repository);
 
@@ -100,7 +106,8 @@ class EventIngestionDeduplicationTest {
         var keys = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(repository, times(4))
                 .findByDeduplicationKey(
-                        eq("deployment-test"), keys.capture(), any(), anyString(), any());
+                        eq("deployment-test"), keys.capture(), any(), anyString(), any(),
+                        org.mockito.ArgumentMatchers.nullable(String.class));
         assertNotEquals(keys.getAllValues().get(0), keys.getAllValues().get(2));
     }
 
@@ -116,6 +123,33 @@ class EventIngestionDeduplicationTest {
 
         assertEquals(3, result.rejectedCount());
         verifyNoInteractions(repository);
+    }
+
+    @Test
+    void scopesCollectorDeduplicationToAuthenticatedCollectorIdentity() {
+        EventRepository repository = mock(EventRepository.class);
+        when(repository.findByDeduplicationKey(
+                anyString(), anyString(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class)))
+                .thenReturn(Optional.empty());
+        EventIngestionService service = service(repository);
+
+        service.accept(List.of(flow("IPFIX_FLOW", "shared-key", "collector-test")),
+                "collector-test", EventIngestionProtocol.IPFIX);
+        service.accept(List.of(flow("IPFIX_FLOW", "shared-key", "collector-two")),
+                "collector-two", EventIngestionProtocol.IPFIX);
+
+        var keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(repository, times(4)).findByDeduplicationKey(
+                eq("deployment-test"), keys.capture(), any(), anyString(), any(),
+                org.mockito.ArgumentMatchers.nullable(String.class));
+        assertNotEquals(keys.getAllValues().get(0), keys.getAllValues().get(2));
+        verify(repository, times(2)).findByDeduplicationKey(
+                anyString(), anyString(), any(), anyString(),
+                eq(EventIngestionProtocol.IPFIX), eq("collector-test"));
+        verify(repository, times(2)).findByDeduplicationKey(
+                anyString(), anyString(), any(), anyString(),
+                eq(EventIngestionProtocol.IPFIX), eq("collector-two"));
     }
 
     @Test
@@ -141,7 +175,7 @@ class EventIngestionDeduplicationTest {
         AtomicInteger insertCount = new AtomicInteger();
         EventRepository repository = mock(EventRepository.class, invocation -> {
             if (invocation.getMethod().getName().equals("findByDeduplicationKey")
-                    && invocation.getArguments().length == 5) {
+                    && invocation.getArguments().length == 6) {
                 int lookup = lookupCount.incrementAndGet();
                 if (lookup <= 2) {
                     initialLookups.countDown();
@@ -189,15 +223,21 @@ class EventIngestionDeduplicationTest {
         properties.getTelemetry().getProvenance().setPolicies(List.of(
                 policy(EventIngestionProtocol.IPFIX),
                 policy(EventIngestionProtocol.NETFLOW_V9),
-                policy(EventIngestionProtocol.SYSLOG)));
+                policy(EventIngestionProtocol.SYSLOG),
+                policy("collector-two", EventIngestionProtocol.IPFIX)));
         return new EventIngestionService(
                 repository, context, properties,
                 mock(EventProcessingDispatcher.class));
     }
 
     private CollectorProvenancePolicy policy(EventIngestionProtocol protocol) {
+        return policy("collector-test", protocol);
+    }
+
+    private CollectorProvenancePolicy policy(
+            String collectorId, EventIngestionProtocol protocol) {
         CollectorProvenancePolicy policy = new CollectorProvenancePolicy();
-        policy.setCollectorId("collector-test");
+        policy.setCollectorId(collectorId);
         policy.setDeploymentId("deployment-test");
         policy.setProtocol(protocol);
         policy.setProvenance(TelemetryProvenance.SIMULATION);
@@ -205,7 +245,19 @@ class EventIngestionDeduplicationTest {
     }
 
     private EventRequest flow(String eventType, String deduplicationKey) {
-        return flowWithSource(EventSourceKind.NETWORK_FLOW, eventType, deduplicationKey);
+        return flow(eventType, deduplicationKey, "collector-test");
+    }
+
+    private EventRequest flow(
+            String eventType, String deduplicationKey, String collectorId) {
+        return new EventRequest(
+                "event-id", "1", EventSourceKind.NETWORK_FLOW, eventType,
+                "192.0.2.1", "198.51.100.1", 1234, 443, "TCP",
+                1L, 64L, Instant.parse("2026-01-01T00:00:00Z"),
+                "exporter", null, null, null, null, null, null,
+                deduplicationKey, null, null, TelemetryProvenance.SIMULATION,
+                collectorId, "192.0.2.1", 42L, 7L,
+                Instant.parse("2026-01-01T00:00:01Z"), "{}");
     }
 
     private EventRequest flowWithSource(

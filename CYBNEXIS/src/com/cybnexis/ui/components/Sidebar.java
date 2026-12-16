@@ -26,6 +26,8 @@ public class Sidebar extends JPanel {
     public static final String NAV_THREAT      = "Threat Intel";
     public static final String NAV_GRAPH       = "Graph Analysis";
     public static final String NAV_FORENSICS   = "Forensics";
+    public static final String NAV_AUDIT       = "Audit Log";
+    public static final String NAV_REPORTS     = "Reports";
     public static final String NAV_BLOCKLIST   = "Blocklist";     // admin
     public static final String NAV_ADMIN       = "Administration"; // admin
 
@@ -45,7 +47,11 @@ public class Sidebar extends JPanel {
         new NavEntry(UIIcons.Name.DASHBOARD, NAV_DASHBOARD),
         new NavEntry(UIIcons.Name.NETWORK, NAV_NETWORK),
         new NavEntry(UIIcons.Name.ALERT, NAV_ALERTS),
-        new NavEntry(UIIcons.Name.INCIDENT, NAV_INCIDENTS)
+        new NavEntry(UIIcons.Name.INCIDENT, NAV_INCIDENTS),
+        new NavEntry(UIIcons.Name.FILE, NAV_FORENSICS),
+        new NavEntry(UIIcons.Name.GRAPH, NAV_GRAPH),
+        new NavEntry(UIIcons.Name.SETTINGS, NAV_AUDIT),
+        new NavEntry(UIIcons.Name.FILE, NAV_REPORTS)
     };
 
     private record NavEntry(UIIcons.Name icon, String label) {}

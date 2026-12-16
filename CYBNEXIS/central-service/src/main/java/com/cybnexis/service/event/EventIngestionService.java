@@ -81,17 +81,18 @@ public class EventIngestionService {
                 Instant occurred = request.occurredAt();
                 Instant received = Instant.now();
                 String deduplicationKey = buildDeduplicationKey(
-                        context.deploymentId(), request, ingestionProtocol);
+                        context.deploymentId(), request, ingestionProtocol,
+                        authenticatedCollectorId);
                 var existing = findExisting(
                         context.deploymentId(), deduplicationKey, request,
-                        ingestionProtocol);
+                        ingestionProtocol, authenticatedCollectorId);
                 String legacyDeduplicationKey =
                         buildLegacyDeduplicationKey(context.deploymentId(), request);
                 if (existing.isEmpty()
                         && !legacyDeduplicationKey.equals(deduplicationKey)) {
                     existing = findExisting(
                             context.deploymentId(), legacyDeduplicationKey, request,
-                            ingestionProtocol);
+                            ingestionProtocol, authenticatedCollectorId);
                 }
                 if (existing.isPresent()) {
                     duplicates++;
@@ -141,7 +142,7 @@ public class EventIngestionService {
                 } catch (DuplicateKeyException ex) {
                     var duplicate = findExisting(
                             context.deploymentId(), deduplicationKey, request,
-                            ingestionProtocol);
+                            ingestionProtocol, authenticatedCollectorId);
                     if (duplicate.isPresent()) {
                         duplicates++;
                         accepted.add(new EventAcceptance(
@@ -300,13 +301,16 @@ public class EventIngestionService {
 
     private String buildDeduplicationKey(
             String deploymentId, EventRequest request,
-            EventIngestionProtocol ingestionProtocol) {
+            EventIngestionProtocol ingestionProtocol,
+            String authenticatedCollectorId) {
         String identityKey = request.deduplicationKey() != null
                 && !request.deduplicationKey().isBlank()
                 ? request.deduplicationKey()
                 : canonicalPayload(request);
         return sha256(lengthPrefixed(deploymentId)
                 + lengthPrefixed(ingestionProtocol.name())
+                + lengthPrefixed(ingestionProtocol == EventIngestionProtocol.EVENT_API
+                        ? "" : value(authenticatedCollectorId))
                 + lengthPrefixed(request.sourceKind().name())
                 + lengthPrefixed(request.eventType().trim())
                 + lengthPrefixed(identityKey));
@@ -323,11 +327,14 @@ public class EventIngestionService {
 
     private java.util.Optional<CentralEvent> findExisting(
             String deploymentId, String deduplicationKey, EventRequest request,
-            EventIngestionProtocol ingestionProtocol) {
+            EventIngestionProtocol ingestionProtocol,
+            String authenticatedCollectorId) {
         return eventRepository.findByDeduplicationKey(
                 deploymentId, deduplicationKey,
                 request.sourceKind(), request.eventType().trim(),
-                ingestionProtocol);
+                ingestionProtocol,
+                ingestionProtocol == EventIngestionProtocol.EVENT_API
+                        ? null : authenticatedCollectorId);
     }
 
     private String lengthPrefixed(String value) {

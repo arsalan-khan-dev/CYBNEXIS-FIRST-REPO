@@ -124,12 +124,17 @@ Files to create:
 - [ ] UserManager.java
 - [ ] UserService.java
 - [ ] AuditLogger.java
-- [ ] ReportGenerator.java (CSV + PDF)
-- [ ] CSVExporter.java
+- [x] ReportGenerator.java (CSV + PDF)
+- [x] CSVExporter.java
 - [ ] AdminPanel.java
 - [ ] UserDialog.java
 - [ ] ReportDialog.java
 - [ ] DashboardPanel.java
+
+Reporting implementation note: alert/incident exports currently include all
+service-returned records; panel status filters do not affect report contents.
+CSV text cells use formula neutralization, and summary reports explicitly note
+that they omit per-record provenance.
 
 ---
 
@@ -140,3 +145,16 @@ Files to create:
 - [ ] End-to-end scenario test (manual)
 - [ ] Review all placeholders removed
 - [ ] Final memory.md update
+
+## Phase 12 — Master Completion Requalification (2026-12-06)
+**Status: PARTIAL**
+- [x] Live Batch 34 JAR/checksum/runtime baseline verified
+- [x] Central Maven suite rerun; 137 tests, 0 failures, 7 skipped
+- [x] Targeted Central processing/detection suite; 52/52 passed
+- [x] Collector flakiness-sensitive rerun; 25/25 passed
+- [x] CSV, report, forensics and custom DSA evidence reviewed
+- [ ] Desktop provider-backed PKCE callback/readback visual acceptance
+- [ ] Full desktop suite Central API timeout resolved and rerun
+- [ ] Clean final full collector suite rerun
+- [ ] Genuine authorized external exporter/REAL provenance qualification
+- [ ] Final live desktop-to-Central alert/incident/evidence/report workflow

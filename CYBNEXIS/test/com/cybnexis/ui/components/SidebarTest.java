@@ -25,7 +25,11 @@ public final class SidebarTest {
                 Sidebar.NAV_DASHBOARD,
                 Sidebar.NAV_NETWORK,
                 Sidebar.NAV_ALERTS,
-                Sidebar.NAV_INCIDENTS)) {
+                Sidebar.NAV_INCIDENTS,
+                Sidebar.NAV_FORENSICS,
+                Sidebar.NAV_GRAPH,
+                Sidebar.NAV_AUDIT,
+                Sidebar.NAV_REPORTS)) {
             if (!labels.contains(supported)) {
                 throw new AssertionError(
                         "Central navigation is missing supported panel: " + supported);
@@ -33,8 +37,6 @@ public final class SidebarTest {
         }
         for (String localOnly : List.of(
                 Sidebar.NAV_THREAT,
-                Sidebar.NAV_GRAPH,
-                Sidebar.NAV_FORENSICS,
                 Sidebar.NAV_BLOCKLIST,
                 Sidebar.NAV_ADMIN)) {
             if (labels.contains(localOnly)) {

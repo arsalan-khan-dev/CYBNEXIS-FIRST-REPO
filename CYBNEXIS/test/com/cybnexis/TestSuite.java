@@ -5,6 +5,7 @@ import com.cybnexis.detection.DetectionLogicTest;
 import com.cybnexis.dsa.DSAStabilityTest;
 import com.cybnexis.util.PasswordHashTest;
 import com.cybnexis.util.CSVExportSecurityTest;
+import com.cybnexis.admin.ReportGeneratorTest;
 import com.cybnexis.service.UserServiceTest;
 import com.cybnexis.repository.RepositoryIntegrationTest;
 import com.cybnexis.service.IncidentServiceTest;
@@ -18,6 +19,8 @@ import com.cybnexis.integration.eventaudit.CentralEventAuditServiceTest;
 import com.cybnexis.integration.mode.BackendModeTest;
 import com.cybnexis.ui.panels.DashboardPanelTest;
 import com.cybnexis.ui.panels.NetworkMonitorPanelTest;
+import com.cybnexis.ui.panels.ReportsPanelTest;
+import com.cybnexis.ui.panels.CentralPanelRegistrationTest;
 import com.cybnexis.ui.components.SidebarTest;
 
 public final class TestSuite {
@@ -30,6 +33,7 @@ public final class TestSuite {
         DetectionEngineReliabilityTest.main(args);
         PasswordHashTest.main(args);
         CSVExportSecurityTest.main(args);
+        ReportGeneratorTest.main(args);
         UserServiceTest.main(args);
         IncidentServiceTest.main(args);
         ForensicsStabilityTest.main(args);
@@ -42,6 +46,8 @@ public final class TestSuite {
         BackendModeTest.main(args);
         DashboardPanelTest.main(args);
         NetworkMonitorPanelTest.main(args);
+        ReportsPanelTest.main(args);
+        CentralPanelRegistrationTest.main(args);
         SidebarTest.main(args);
         RepositoryIntegrationTest.runIfConfigured();
     }

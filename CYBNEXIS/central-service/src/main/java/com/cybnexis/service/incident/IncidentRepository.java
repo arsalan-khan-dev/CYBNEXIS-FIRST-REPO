@@ -39,6 +39,12 @@ public class IncidentRepository {
         Map<String, Object> keys = keyHolder.getKeys();
         Object id = keys == null ? null : keys.get("ID");
         if (id == null && keys != null) id = keys.get("id");
+        if (!(id instanceof Number) && keys != null) {
+            id = keys.values().stream()
+                    .filter(Number.class::isInstance)
+                    .findFirst()
+                    .orElse(null);
+        }
         Number key = id instanceof Number number ? number : null;
         if (key == null) throw new IllegalStateException("Incident insert did not return an ID.");
         return key.longValue();

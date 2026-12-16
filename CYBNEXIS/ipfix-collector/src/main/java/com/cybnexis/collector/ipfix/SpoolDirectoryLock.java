@@ -10,12 +10,14 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 final class SpoolDirectoryLock {
-    private static final Duration WAIT = Duration.ofSeconds(10);
-    private static final long RETRY_NANOS = TimeUnit.MILLISECONDS.toNanos(25);
+    private static final Duration WAIT = Duration.ofSeconds(30);
+    private static final long MIN_RETRY_MILLIS = 10;
+    private static final long MAX_RETRY_MILLIS = 50;
     private static final ConcurrentMap<Path, ReentrantLock> JVM_LOCKS =
             new ConcurrentHashMap<>();
 
@@ -71,7 +73,9 @@ final class SpoolDirectoryLock {
                         new IOException("Timed out waiting for the operating-system file lock."));
             }
             try {
-                TimeUnit.NANOSECONDS.sleep(RETRY_NANOS);
+                long retryMillis = ThreadLocalRandom.current().nextLong(
+                        MIN_RETRY_MILLIS, MAX_RETRY_MILLIS + 1);
+                TimeUnit.MILLISECONDS.sleep(retryMillis);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 throw new LockUnavailableException(lockPath, ex);

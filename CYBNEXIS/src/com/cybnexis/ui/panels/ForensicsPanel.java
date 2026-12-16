@@ -1,8 +1,15 @@
 package com.cybnexis.ui.panels;
 
 import com.cybnexis.config.AppSession;
+import com.cybnexis.config.AppConfig;
 import com.cybnexis.forensics.IntegrityVerifier;
 import com.cybnexis.forensics.TimelineBuilder;
+import com.cybnexis.integration.CentralApiException;
+import com.cybnexis.integration.DesktopApiErrorMapper;
+import com.cybnexis.integration.dto.CentralEventDto;
+import com.cybnexis.integration.event.CentralEventPage;
+import com.cybnexis.integration.event.CentralEventService;
+import com.cybnexis.integration.mode.BackendModeRouter;
 import com.cybnexis.model.Evidence;
 import com.cybnexis.service.EvidenceService;
 import com.cybnexis.service.IncidentService;
@@ -15,9 +22,21 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public class ForensicsPanel extends JPanel {
+
+    private static final long MAX_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024;
 
     private record EvidenceVerification(Evidence evidence,
                                         IntegrityVerifier.VerificationResult result) {}
@@ -26,19 +45,45 @@ public class ForensicsPanel extends JPanel {
     private final IncidentService  incidentService;
     private final IntegrityVerifier verifier = new IntegrityVerifier();
     private final TimelineBuilder  timeline = new TimelineBuilder();
+    private final CentralEventService centralEventService;
+    private final BackendModeRouter backendModeRouter;
+    private final Map<Long, CentralEventDto> centralEventsById = new LinkedHashMap<>();
+    private long centralLoadGeneration;
 
-    private final String[] COLS = {"ID","Incident","Title","SHA-256 Hash","Collected At","Collected By","File Path"};
-    private final DefaultTableModel model = new DefaultTableModel(COLS, 0) {
+    private final DefaultTableModel model;
+    private final boolean centralMode;
+    private final String[] localColumns = {"ID","Incident","Title","SHA-256 Hash","Collected At","Collected By","File Path"};
+    private final String[] centralColumns = {"Event ID","Correlation","Event Type","SHA-256 Hash","Observed At","Collector","Evidence File"};
+    private JTextField incidentIdField;
+
+    private final DefaultTableModel createTableModel() {
+        return new DefaultTableModel(centralMode ? centralColumns : localColumns, 0) {
         @Override public boolean isCellEditable(int r, int c) { return false; }
-    };
+        };
+    }
 
     private final CyberTable table;
-    private JTextField incidentIdField;
     private JTextArea  timelineArea;
 
     public ForensicsPanel(EvidenceService evidenceService, IncidentService incidentService) {
+        this(evidenceService, incidentService, null, null);
+    }
+
+    public ForensicsPanel(CentralEventService centralEventService,
+                          BackendModeRouter backendModeRouter) {
+        this(null, null, centralEventService, backendModeRouter);
+    }
+
+    private ForensicsPanel(EvidenceService evidenceService,
+                           IncidentService incidentService,
+                           CentralEventService centralEventService,
+                           BackendModeRouter backendModeRouter) {
         this.evidenceService = evidenceService;
         this.incidentService = incidentService;
+        this.centralEventService = centralEventService;
+        this.backendModeRouter = backendModeRouter;
+        this.centralMode = backendModeRouter != null && !backendModeRouter.isLegacy();
+        this.model = createTableModel();
 
         setBackground(UITheme.BG_PRIMARY);
         setLayout(new BorderLayout(0, UITheme.PAD_MD));
@@ -59,8 +104,12 @@ public class ForensicsPanel extends JPanel {
         p.setBackground(UITheme.BG_PRIMARY);
         p.setBorder(new EmptyBorder(0,0,UITheme.PAD_SM,0));
 
-        JLabel title = UITheme.iconLabel("Digital Forensics & Evidence", UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.FILE);
-        JLabel sub   = UITheme.label("SHA-256 integrity verification · Timeline reconstruction (MergeSort) · Investigation steps (Stack) — integrity only, not legal admissibility",
+        JLabel title = UITheme.iconLabel(
+                centralMode ? "Central Event Evidence" : "Digital Forensics & Evidence",
+                UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.FILE);
+        JLabel sub   = UITheme.label(centralMode
+                ? "Retrieve immutable Central event records, export a local snapshot and verify its SHA-256 sidecar"
+                : "SHA-256 integrity verification · Timeline reconstruction (MergeSort) · Investigation steps (Stack) — integrity only, not legal admissibility",
                                      UITheme.FONT_SMALL, UITheme.TEXT_MUTED);
         JPanel left = new JPanel(new GridLayout(2,1)); left.setBackground(UITheme.BG_PRIMARY);
         left.add(title); left.add(sub);
@@ -68,13 +117,19 @@ public class ForensicsPanel extends JPanel {
         // Incident filter
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
-        right.add(UITheme.label("Incident ID:", UITheme.FONT_BODY, UITheme.TEXT_SECONDARY));
-        incidentIdField = new JTextField("", 8);
-        incidentIdField.setBackground(UITheme.BG_CARD);
-        incidentIdField.setForeground(UITheme.TEXT_PRIMARY);
-        JButton loadBtn = UITheme.ghostButton("Load Evidence");
-        loadBtn.addActionListener(e -> loadEvidence());
-        right.add(incidentIdField); right.add(loadBtn);
+        if (centralMode) {
+            JButton loadBtn = UITheme.ghostButton("Load Central Events", UIIcons.Name.REFRESH);
+            loadBtn.addActionListener(e -> loadEvidence());
+            right.add(loadBtn);
+        } else {
+            right.add(UITheme.label("Incident ID:", UITheme.FONT_BODY, UITheme.TEXT_SECONDARY));
+            incidentIdField = new JTextField("", 8);
+            incidentIdField.setBackground(UITheme.BG_CARD);
+            incidentIdField.setForeground(UITheme.TEXT_PRIMARY);
+            JButton loadBtn = UITheme.ghostButton("Load Evidence");
+            loadBtn.addActionListener(e -> loadEvidence());
+            right.add(incidentIdField); right.add(loadBtn);
+        }
 
         p.add(left, BorderLayout.WEST);
         p.add(right, BorderLayout.EAST);
@@ -97,7 +152,9 @@ public class ForensicsPanel extends JPanel {
         timelineArea.setFont(UITheme.FONT_MONO);
         timelineArea.setBackground(UITheme.BG_PRIMARY);
         timelineArea.setForeground(UITheme.TEXT_SECONDARY);
-        timelineArea.setText("Load evidence for an incident to see its timeline.");
+        timelineArea.setText(centralMode
+                ? "Load Central events. Exported snapshots are stored locally with SHA-256 sidecars."
+                : "Load evidence for an incident to see its timeline.");
 
         timelinePanel.add(tlTitle, BorderLayout.NORTH);
         timelinePanel.add(new JScrollPane(timelineArea), BorderLayout.CENTER);
@@ -115,22 +172,35 @@ public class ForensicsPanel extends JPanel {
             BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
             new EmptyBorder(UITheme.PAD_SM, UITheme.PAD_MD, UITheme.PAD_SM, UITheme.PAD_MD)));
 
-        JButton collectBtn = UITheme.primaryButton("Collect Text Evidence", UIIcons.Name.ADD);
-        JButton verifyBtn  = UITheme.ghostButton("Verify SHA-256", UIIcons.Name.VERIFY);
-        JButton stepBtn    = UITheme.ghostButton("Add Investigation Step", UIIcons.Name.EDIT);
-        JButton timelineBtn= UITheme.ghostButton("Build Timeline", UIIcons.Name.TIMELINE);
+        if (centralMode) {
+            JButton exportBtn = UITheme.primaryButton("Export Selected Event", UIIcons.Name.ADD);
+            JButton verifyBtn = UITheme.ghostButton("Verify Exported Evidence", UIIcons.Name.VERIFY);
+            exportBtn.addActionListener(e -> exportCentralEvent());
+            verifyBtn.addActionListener(e -> verifyCentralExport());
+            p.add(exportBtn);
+            p.add(verifyBtn);
+        } else {
+            JButton collectBtn = UITheme.primaryButton("Collect Text Evidence", UIIcons.Name.ADD);
+            JButton verifyBtn  = UITheme.ghostButton("Verify SHA-256", UIIcons.Name.VERIFY);
+            JButton stepBtn    = UITheme.ghostButton("Add Investigation Step", UIIcons.Name.EDIT);
+            JButton timelineBtn= UITheme.ghostButton("Build Timeline", UIIcons.Name.TIMELINE);
 
-        collectBtn.addActionListener(e -> collectTextEvidence());
-        verifyBtn.addActionListener(e  -> verifySelected());
-        stepBtn.addActionListener(e    -> addStep());
-        timelineBtn.addActionListener(e-> buildTimeline());
+            collectBtn.addActionListener(e -> collectTextEvidence());
+            verifyBtn.addActionListener(e  -> verifySelected());
+            stepBtn.addActionListener(e    -> addStep());
+            timelineBtn.addActionListener(e-> buildTimeline());
 
-        p.add(collectBtn); p.add(verifyBtn); p.add(stepBtn); p.add(timelineBtn);
+            p.add(collectBtn); p.add(verifyBtn); p.add(stepBtn); p.add(timelineBtn);
+        }
         return p;
     }
 
     // ── Data ──────────────────────────────────────────────────
     private void loadEvidence() {
+        if (centralMode) {
+            loadCentralEvents();
+            return;
+        }
         String idStr = incidentIdField.getText().trim();
         if (idStr.isEmpty()) { JOptionPane.showMessageDialog(this, "Enter an Incident ID."); return; }
         long incId;
@@ -156,6 +226,273 @@ public class ForensicsPanel extends JPanel {
                 } catch (Exception ex) { showServiceError(); }
             }
         }.execute();
+    }
+
+    private void loadCentralEvents() {
+        long generation = ++centralLoadGeneration;
+        new SwingWorker<List<CentralEventDto>, Void>() {
+            @Override protected List<CentralEventDto> doInBackground() throws Exception {
+                backendModeRouter.requireCentralOperation();
+                if (centralEventService == null) {
+                    throw new IllegalStateException("Central event service is unavailable.");
+                }
+                List<CentralEventDto> events = new ArrayList<>();
+                Long cursor = null;
+                int pages = 0;
+                while (++pages <= 5) {
+                    CentralEventPage page = centralEventService.list(cursor, 100);
+                    events.addAll(page.events());
+                    if (page.nextCursor() == null || page.nextCursor().equals(cursor)) break;
+                    cursor = page.nextCursor();
+                }
+                return events;
+            }
+            @Override protected void done() {
+                if (generation != centralLoadGeneration) return;
+                try {
+                    centralEventsById.clear();
+                    model.setRowCount(0);
+                    for (CentralEventDto event : get()) {
+                        centralEventsById.put(event.id(), event);
+                        model.addRow(new Object[]{
+                                event.id(),
+                                event.correlationId() == null ? "—" : event.correlationId(),
+                                event.eventType() == null ? "—" : event.eventType(),
+                                "Not exported",
+                                firstNonBlank(event.normalizedAt(), event.occurredAt(), event.receivedAt()),
+                                event.collectorId() == null ? "—" : event.collectorId(),
+                                "—"
+                        });
+                    }
+                    timelineArea.setText("Loaded " + centralEventsById.size()
+                            + " Central event record(s). Select an event to export a local evidence snapshot.");
+                } catch (Exception ex) {
+                    showCentralOperationError(ex, "Central event records could not be loaded.");
+                }
+            }
+        }.execute();
+    }
+
+    public void refreshCentralData() {
+        if (centralMode && backendModeRouter.isCentralOperational()) loadCentralEvents();
+    }
+
+    public void clearCentralData() {
+        if (!centralMode) return;
+        centralLoadGeneration++;
+        centralEventsById.clear();
+        model.setRowCount(0);
+        table.clearSelection();
+        timelineArea.setText("Sign in to Central to load event records.");
+    }
+
+    private void exportCentralEvent() {
+        CentralEventDto selected = selectedCentralEvent();
+        if (selected == null) return;
+        new SwingWorker<EvidenceExport, Void>() {
+            @Override protected EvidenceExport doInBackground() throws Exception {
+                backendModeRouter.requireCentralOperation();
+                CentralEventDto fullEvent = centralEventService.get(selected.id());
+                byte[] content = eventSnapshot(fullEvent).getBytes(StandardCharsets.UTF_8);
+                String hash = sha256(content);
+                Path directory = Path.of(AppConfig.getInstance().getEvidenceDir())
+                        .toAbsolutePath().normalize();
+                Files.createDirectories(directory);
+                String base = "central-event-" + fullEvent.id() + "-"
+                        + java.time.Instant.now().toEpochMilli();
+                Path evidenceFile = directory.resolve(base + ".json");
+                Path hashFile = directory.resolve(base + ".sha256");
+                Files.write(evidenceFile, content,
+                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                try {
+                    Files.writeString(hashFile, hash + System.lineSeparator(),
+                            StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW,
+                            StandardOpenOption.WRITE);
+                } catch (Exception ex) {
+                    Files.deleteIfExists(evidenceFile);
+                    throw ex;
+                }
+                return new EvidenceExport(fullEvent.id(), evidenceFile, hash);
+            }
+            @Override protected void done() {
+                try {
+                    EvidenceExport exported = get();
+                    int row = findCentralRow(exported.eventId());
+                    if (row >= 0) {
+                        model.setValueAt(exported.hash(), row, 3);
+                        model.setValueAt(exported.path().toString(), row, 6);
+                    }
+                    timelineArea.setText("Central event " + exported.eventId()
+                            + " exported to " + exported.path()
+                            + "\nSHA-256: " + exported.hash()
+                            + "\nThe evidence snapshot is stored locally; the Central service record is unchanged.");
+                } catch (Exception ex) {
+                    showCentralOperationError(ex, "Central event evidence could not be exported.");
+                }
+            }
+        }.execute();
+    }
+
+    private void verifyCentralExport() {
+        int viewRow = table.getSelectedRow();
+        if (viewRow < 0) {
+            JOptionPane.showMessageDialog(this, "Select an exported event evidence row first.");
+            return;
+        }
+        int row = table.convertRowIndexToModel(viewRow);
+        Object pathValue = model.getValueAt(row, 6);
+        if (!(pathValue instanceof String pathText) || pathText.equals("—")) {
+            JOptionPane.showMessageDialog(this,
+                    "Export the selected Central event before verifying its evidence file.");
+            return;
+        }
+        new SwingWorker<String, Void>() {
+            @Override protected String doInBackground() throws Exception {
+                Path evidenceFile = Path.of(pathText);
+                if (!Files.isRegularFile(evidenceFile)
+                        || Files.size(evidenceFile) > MAX_EVIDENCE_FILE_BYTES) {
+                    throw new IOException("Evidence file is missing or exceeds the verification size limit.");
+                }
+                Path hashFile = evidenceFile.resolveSibling(
+                        evidenceFile.getFileName().toString().replaceFirst("\\.json$", ".sha256"));
+                String stored = Files.readString(hashFile, StandardCharsets.UTF_8).trim();
+                String actual = sha256(Files.readAllBytes(evidenceFile));
+                return MessageDigest.isEqual(stored.getBytes(StandardCharsets.US_ASCII),
+                        actual.getBytes(StandardCharsets.US_ASCII))
+                        ? "PASS — the exported evidence matches its SHA-256 sidecar."
+                        : "FAIL — the evidence file does not match its SHA-256 sidecar.";
+            }
+            @Override protected void done() {
+                try {
+                    String result = get();
+                    JOptionPane.showMessageDialog(ForensicsPanel.this, result,
+                            "Evidence Integrity Verification",
+                            result.startsWith("PASS") ? JOptionPane.INFORMATION_MESSAGE
+                                    : JOptionPane.WARNING_MESSAGE);
+                } catch (Exception ex) {
+                    showCentralOperationError(ex, "Evidence integrity could not be verified.");
+                }
+            }
+        }.execute();
+    }
+
+    private CentralEventDto selectedCentralEvent() {
+        int viewRow = table.getSelectedRow();
+        if (viewRow < 0) {
+            JOptionPane.showMessageDialog(this, "Select a Central event first.");
+            return null;
+        }
+        long id = ((Number) model.getValueAt(table.convertRowIndexToModel(viewRow), 0)).longValue();
+        CentralEventDto event = centralEventsById.get(id);
+        if (event == null) JOptionPane.showMessageDialog(this,
+                "The selected Central event is no longer available. Reload the records.");
+        return event;
+    }
+
+    private int findCentralRow(long eventId) {
+        for (int row = 0; row < model.getRowCount(); row++) {
+            if (((Number) model.getValueAt(row, 0)).longValue() == eventId) return row;
+        }
+        return -1;
+    }
+
+    private record EvidenceExport(long eventId, Path path, String hash) {}
+
+    private static String eventSnapshot(CentralEventDto event) {
+        return "{\n"
+                + "  \"eventId\": " + event.id() + ",\n"
+                + "  \"deploymentId\": " + jsonString(event.deploymentId()) + ",\n"
+                + "  \"externalEventId\": " + jsonString(event.eventId()) + ",\n"
+                + "  \"sourceKind\": " + jsonString(event.sourceKind()) + ",\n"
+                + "  \"eventType\": " + jsonString(event.eventType()) + ",\n"
+                + "  \"sourceAddress\": " + jsonString(event.sourceAddress()) + ",\n"
+                + "  \"sourcePort\": " + jsonNumber(event.sourcePort()) + ",\n"
+                + "  \"destinationAddress\": " + jsonString(event.destinationAddress()) + ",\n"
+                + "  \"destinationPort\": " + jsonNumber(event.destinationPort()) + ",\n"
+                + "  \"protocol\": " + jsonString(event.protocol()) + ",\n"
+                + "  \"occurredAt\": " + jsonString(event.occurredAt()) + ",\n"
+                + "  \"receivedAt\": " + jsonString(event.receivedAt()) + ",\n"
+                + "  \"normalizedAt\": " + jsonString(event.normalizedAt()) + ",\n"
+                + "  \"status\": " + jsonString(event.status()) + ",\n"
+                + "  \"provenance\": " + jsonString(event.provenance()) + ",\n"
+                + "  \"collectorId\": " + jsonString(event.collectorId()) + ",\n"
+                + "  \"exporterIp\": " + jsonString(event.exporterIp()) + ",\n"
+                + "  \"correlationId\": " + jsonString(event.correlationId()) + ",\n"
+                + "  \"observationDomainId\": " + jsonNumber(event.observationDomainId()) + ",\n"
+                + "  \"exporterSequence\": " + jsonNumber(event.exporterSequence()) + ",\n"
+                + "  \"packetCount\": " + jsonNumber(event.packetCount()) + ",\n"
+                + "  \"byteCount\": " + jsonNumber(event.byteCount()) + ",\n"
+                + "  \"collectionMetadata\": " + jsonString(event.collectionMetadata()) + ",\n"
+                + "  \"protocolContext\": " + jsonString(event.protocolContext() == null
+                        ? null : event.protocolContext().toString()) + ",\n"
+                + "  \"detections\": " + detectionSnapshot(event) + "\n"
+                + "}\n";
+    }
+
+    private static String detectionSnapshot(CentralEventDto event) {
+        StringBuilder json = new StringBuilder("[");
+        if (event.detections() != null) {
+            for (int i = 0; i < event.detections().size(); i++) {
+                var detection = event.detections().get(i);
+                if (i > 0) json.append(',');
+                json.append("{\"ruleCode\":").append(jsonString(detection.ruleCode()))
+                        .append(",\"severity\":").append(jsonString(detection.severity()))
+                        .append(",\"score\":").append(jsonNumber(detection.score()))
+                        .append(",\"matchedSignature\":").append(jsonString(detection.matchedSignature()))
+                        .append(",\"description\":").append(jsonString(detection.description()))
+                        .append(",\"detectedAt\":").append(jsonString(detection.detectedAt()))
+                        .append('}');
+            }
+        }
+        return json.append(']').toString();
+    }
+
+    private static String jsonString(String value) {
+        if (value == null) return "null";
+        StringBuilder result = new StringBuilder("\"");
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            switch (character) {
+                case '"' -> result.append("\\\"");
+                case '\\' -> result.append("\\\\");
+                case '\n' -> result.append("\\n");
+                case '\r' -> result.append("\\r");
+                case '\t' -> result.append("\\t");
+                default -> {
+                    if (character < 0x20) result.append(String.format("\\u%04x", (int) character));
+                    else result.append(character);
+                }
+            }
+        }
+        return result.append('"').toString();
+    }
+
+    private static String jsonNumber(Number value) {
+        return value == null ? "null" : value.toString();
+    }
+
+    private static String sha256(byte[] content) throws NoSuchAlgorithmException {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
+        StringBuilder value = new StringBuilder(digest.length * 2);
+        for (byte item : digest) value.append(String.format("%02x", item));
+        return value.toString();
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) if (value != null && !value.isBlank()) return value;
+        return "—";
+    }
+
+    private void showCentralOperationError(Exception exception, String fallback) {
+        Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+        if (cause instanceof CentralApiException apiException) {
+            var error = DesktopApiErrorMapper.map(apiException);
+            JOptionPane.showMessageDialog(this, error.safeMessage(),
+                    error.title(), JOptionPane.ERROR_MESSAGE);
+        } else {
+            JOptionPane.showMessageDialog(this, fallback, "Operation Failed",
+                    JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     // ── Actions ───────────────────────────────────────────────

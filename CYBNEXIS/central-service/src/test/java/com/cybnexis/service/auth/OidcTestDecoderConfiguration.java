@@ -13,12 +13,14 @@ public class OidcTestDecoderConfiguration {
 
     @Bean
     @Primary
-    JwtDecoder isolatedTestJwtDecoder(OidcProperties properties) {
+    JwtDecoder isolatedTestJwtDecoder(
+            OidcProperties properties,
+            OidcSessionCutoffRepository sessionCutoffs) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder
                 .withPublicKey((RSAPublicKey) OidcTestTokens.SIGNING_KEY.getPublic())
                 .build();
         decoder.setJwtValidator(OidcTokenValidators.forIssuerAndAudience(
-                properties.getIssuerUri(), properties.getAudience()));
+                properties.getIssuerUri(), properties.getAudience(), sessionCutoffs));
         return decoder;
     }
 }

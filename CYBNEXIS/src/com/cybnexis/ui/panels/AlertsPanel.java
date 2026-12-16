@@ -55,6 +55,7 @@ public class AlertsPanel extends JPanel {
     private JLabel heapInfoLabel;
     private JLabel oldestLabel;
     private JComboBox<String> filterBox;
+    private long loadGeneration;
 
     public AlertsPanel(AlertService alertService, IncidentService incidentService) {
         this(alertService, incidentService, null);
@@ -111,6 +112,15 @@ public class AlertsPanel extends JPanel {
                 && backendModeRouter.isCentralOperational()) {
             loadAlerts();
         }
+    }
+
+    public void clearCentralData() {
+        loadGeneration++;
+        centralAlertsById.clear();
+        model.setRowCount(0);
+        table.clearSelection();
+        heapInfoLabel.setText("Central alert stream: sign-in required");
+        oldestLabel.setText("Central data cleared");
     }
 
     // ── Header ────────────────────────────────────────────────
@@ -199,6 +209,7 @@ public class AlertsPanel extends JPanel {
     // ── Data loading ──────────────────────────────────────────
     private void loadAlerts() {
         String filter = (String) filterBox.getSelectedItem();
+        long generation = ++loadGeneration;
         new SwingWorker<AlertRows, Void>() {
             @Override protected AlertRows doInBackground() throws Exception {
                 if (useCentral()) {
@@ -232,6 +243,7 @@ public class AlertsPanel extends JPanel {
                 return new AlertRows(alerts, Map.of());
             }
             @Override protected void done() {
+                if (isCancelled() || generation != loadGeneration) return;
                 try {
                     AlertRows rows = get();
                     centralAlertsById.clear();

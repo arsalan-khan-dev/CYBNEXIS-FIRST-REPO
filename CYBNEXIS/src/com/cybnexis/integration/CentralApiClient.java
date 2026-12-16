@@ -1,17 +1,22 @@
 package com.cybnexis.integration;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpHeaders;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 
 public final class CentralApiClient {
 
@@ -217,25 +222,60 @@ public final class CentralApiClient {
     }
 
     private HttpResponse.BodyHandler<String> limitedStringHandler(int maxBytes) {
-        return responseInfo -> HttpResponse.BodySubscribers.mapping(
-                HttpResponse.BodySubscribers.ofInputStream(),
-                input -> readLimited(input, maxBytes));
-    }
-
-    private String readLimited(InputStream input, int maxBytes) {
-        try (input) {
-            byte[] bytes = input.readNBytes(maxBytes + 1);
-            if (bytes.length > maxBytes) {
-                throw new ResponseTooLargeException();
-            }
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            throw new RuntimeException(ex);
-        }
+        return responseInfo -> new LimitedBodySubscriber(maxBytes);
     }
 
     private String newCorrelationId() {
         return java.util.UUID.randomUUID().toString();
+    }
+
+    private static final class LimitedBodySubscriber
+            implements HttpResponse.BodySubscriber<String> {
+        private final int maxBytes;
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final CompletableFuture<String> body = new CompletableFuture<>();
+        private Flow.Subscription subscription;
+
+        private LimitedBodySubscriber(int maxBytes) {
+            this.maxBytes = maxBytes;
+        }
+
+        @Override
+        public CompletionStage<String> getBody() {
+            return body;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            subscription.request(1);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                int remaining = buffer.remaining();
+                if ((long) bytes.size() + remaining > maxBytes) {
+                    subscription.cancel();
+                    body.completeExceptionally(new ResponseTooLargeException());
+                    return;
+                }
+                byte[] chunk = new byte[remaining];
+                buffer.get(chunk);
+                bytes.write(chunk, 0, chunk.length);
+            }
+            subscription.request(1);
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            body.completeExceptionally(error);
+        }
+
+        @Override
+        public void onComplete() {
+            body.complete(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        }
     }
 
     private static final class ResponseTooLargeException extends RuntimeException {}

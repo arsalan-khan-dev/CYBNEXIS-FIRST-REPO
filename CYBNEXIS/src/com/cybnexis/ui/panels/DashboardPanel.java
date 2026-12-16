@@ -3,6 +3,15 @@ package com.cybnexis.ui.panels;
 import com.cybnexis.detection.DetectionEngine;
 import com.cybnexis.detection.EventGenerator;
 import com.cybnexis.integration.mode.BackendModeRouter;
+import com.cybnexis.integration.CentralApiException;
+import com.cybnexis.integration.CentralDomainAdapter;
+import com.cybnexis.integration.alert.CentralAlertPage;
+import com.cybnexis.integration.alert.CentralAlertService;
+import com.cybnexis.integration.event.CentralEventPage;
+import com.cybnexis.integration.event.CentralEventService;
+import com.cybnexis.integration.incident.CentralIncidentPage;
+import com.cybnexis.integration.incident.CentralIncidentService;
+import com.cybnexis.model.Incident;
 import com.cybnexis.model.Alert;
 import com.cybnexis.model.enums.AlertStatus;
 import com.cybnexis.model.enums.IncidentStatus;
@@ -16,6 +25,7 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Main dashboard — local simulation summaries or central-mode guidance.
@@ -26,6 +36,11 @@ public class DashboardPanel extends JPanel {
     private final IncidentService  incidentService;
     private final DetectionEngine  engine;
     private final boolean centralModeRequested;
+    private final BackendModeRouter backendModeRouter;
+    private final CentralEventService centralEventService;
+    private final CentralAlertService centralAlertService;
+    private final CentralIncidentService centralIncidentService;
+    private long centralLoadGeneration;
 
     private MetricCard cardEvents;
     private MetricCard cardAlerts;
@@ -54,9 +69,24 @@ public class DashboardPanel extends JPanel {
                           IncidentService incidentService,
                           DetectionEngine engine,
                           BackendModeRouter backendModeRouter) {
+        this(alertService, incidentService, engine, backendModeRouter,
+                null, null, null);
+    }
+
+    public DashboardPanel(AlertService alertService,
+                          IncidentService incidentService,
+                          DetectionEngine engine,
+                          BackendModeRouter backendModeRouter,
+                          CentralEventService centralEventService,
+                          CentralAlertService centralAlertService,
+                          CentralIncidentService centralIncidentService) {
         this.alertService    = alertService;
         this.incidentService = incidentService;
         this.engine          = engine;
+        this.backendModeRouter = backendModeRouter;
+        this.centralEventService = centralEventService;
+        this.centralAlertService = centralAlertService;
+        this.centralIncidentService = centralIncidentService;
         this.centralModeRequested = backendModeRouter != null
                 && backendModeRouter.isCentralRequested();
         buildUI();
@@ -147,8 +177,12 @@ public class DashboardPanel extends JPanel {
         p.setBackground(UITheme.BG_PRIMARY);
 
         String initialValue = centralModeRequested ? "N/A" : "0";
-        cardEvents    = new MetricCard(UIIcons.Name.NETWORK, "Events Processed", initialValue, UITheme.ACCENT_CYAN);
-        cardAlerts    = new MetricCard(UIIcons.Name.ALERT, "Open Alerts", initialValue, UITheme.SEV_MEDIUM);
+        cardEvents    = new MetricCard(UIIcons.Name.NETWORK,
+                centralModeRequested ? "Central Events" : "Events Processed",
+                initialValue, UITheme.ACCENT_CYAN);
+        cardAlerts    = new MetricCard(UIIcons.Name.ALERT,
+                centralModeRequested ? "Open Central Alerts" : "Open Alerts",
+                initialValue, UITheme.SEV_MEDIUM);
         cardCritical  = new MetricCard(UIIcons.Name.SHIELD, "Critical Alerts", initialValue, UITheme.SEV_CRITICAL);
         cardIncidents = new MetricCard(UIIcons.Name.INCIDENT, "Open Incidents", initialValue, UITheme.ACCENT_BLUE);
 
@@ -311,6 +345,143 @@ public class DashboardPanel extends JPanel {
                 } catch (Exception ex) { System.err.println("[Dashboard] Metrics refresh failed."); }
             }
         }.execute();
+    }
+
+    public void refreshCentralData() {
+        if (!centralModeRequested || backendModeRouter == null
+                || !backendModeRouter.isCentralOperational()) return;
+        long generation = ++centralLoadGeneration;
+        new SwingWorker<DashboardSnapshot, Void>() {
+            @Override protected DashboardSnapshot doInBackground() throws Exception {
+                backendModeRouter.requireCentralOperation();
+                if (centralEventService == null || centralAlertService == null
+                        || centralIncidentService == null) {
+                    throw new IllegalStateException("Central dashboard services are unavailable.");
+                }
+                long eventCount = countCentralEvents();
+                List<Alert> alerts = fetchCentralAlerts();
+                List<Incident> incidents = fetchCentralIncidents();
+                long openAlerts = alerts.stream()
+                        .filter(alert -> alert.getStatus() != AlertStatus.CLOSED).count();
+                long criticalAlerts = alerts.stream()
+                        .filter(alert -> alert.getSeverity()
+                                == com.cybnexis.model.enums.Severity.CRITICAL).count();
+                long openIncidents = incidents.stream()
+                        .filter(incident -> incident.getStatus() == IncidentStatus.OPEN
+                                || incident.getStatus() == IncidentStatus.INVESTIGATING).count();
+                Alert topAlert = alerts.stream().max((left, right) ->
+                        Integer.compare(left.getSeverity().ordinal(),
+                                right.getSeverity().ordinal())).orElse(null);
+                return new DashboardSnapshot(eventCount, openAlerts, criticalAlerts,
+                        openIncidents, topAlert);
+            }
+
+            private long countCentralEvents() throws CentralApiException {
+                long count = 0;
+                Long cursor = null;
+                int pages = 0;
+                while (++pages <= 5) {
+                    CentralEventPage page = centralEventService.list(cursor, 100);
+                    count += page.events().size();
+                    if (page.nextCursor() == null || page.nextCursor().equals(cursor)) break;
+                    cursor = page.nextCursor();
+                }
+                return count;
+            }
+
+            private List<Alert> fetchCentralAlerts() throws CentralApiException {
+                List<Alert> alerts = new java.util.ArrayList<>();
+                Long cursor = null;
+                int pages = 0;
+                while (++pages <= 5) {
+                    CentralAlertPage page = centralAlertService.list(null, cursor, 100);
+                    for (var dto : page.alerts()) {
+                        Alert alert = CentralDomainAdapter.toLegacyAlert(dto);
+                        if (alert != null) alerts.add(alert);
+                    }
+                    if (page.nextCursor() == null || page.nextCursor().equals(cursor)) break;
+                    cursor = page.nextCursor();
+                }
+                return alerts;
+            }
+
+            private List<Incident> fetchCentralIncidents() throws CentralApiException {
+                List<Incident> incidents = new java.util.ArrayList<>();
+                Long cursor = null;
+                int pages = 0;
+                while (++pages <= 5) {
+                    CentralIncidentPage page = centralIncidentService.list(null, cursor, 100);
+                    for (var dto : page.incidents()) {
+                        Incident incident = CentralDomainAdapter.toLegacyIncident(dto);
+                        if (incident != null) incidents.add(incident);
+                    }
+                    if (page.nextCursor() == null || page.nextCursor().equals(cursor)) break;
+                    cursor = page.nextCursor();
+                }
+                return incidents;
+            }
+
+            @Override protected void done() {
+                if (generation != centralLoadGeneration) return;
+                try {
+                    applySnapshot(get());
+                    queueLabel.setText("Central API snapshot · latest 500 records per service");
+                    engineStatusLabel.setText("CENTRAL | SERVICE DATA");
+                    engineStatusLabel.setIcon(UIIcons.of(
+                            UIIcons.Name.CHECK, UITheme.GREEN_OK, 16));
+                    engineStatusLabel.setForeground(UITheme.GREEN_OK);
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    String message = cause instanceof CentralApiException apiException
+                            ? com.cybnexis.integration.DesktopApiErrorMapper
+                                    .map(apiException).safeMessage()
+                            : "Central dashboard data could not be loaded.";
+                    topAlertLabel.setText(message);
+                    topAlertLabel.setForeground(UITheme.SEV_MEDIUM);
+                }
+            }
+        }.execute();
+    }
+
+    public void clearCentralData() {
+        if (!centralModeRequested) return;
+        centralLoadGeneration++;
+        cardEvents.setValue("N/A");
+        cardAlerts.setValue("N/A");
+        cardCritical.setValue("N/A");
+        cardIncidents.setValue("N/A");
+        topAlertLabel.setText("Sign in to load current Central alert data.");
+        topAlertLabel.setForeground(UITheme.TEXT_MUTED);
+        queueLabel.setText("Central API snapshot: sign-in required");
+        engineStatusLabel.setText("CENTRAL | SIGN-IN REQUIRED");
+        engineStatusLabel.setForeground(UITheme.TEXT_MUTED);
+    }
+
+    private void applySnapshot(DashboardSnapshot snapshot) {
+        cardEvents.setValue(String.valueOf(snapshot.events()));
+        cardAlerts.setValue(String.valueOf(snapshot.openAlerts()));
+        cardCritical.setValue(String.valueOf(snapshot.criticalAlerts()));
+        cardIncidents.setValue(String.valueOf(snapshot.openIncidents()));
+        Alert top = snapshot.topAlert();
+        if (top == null) {
+            topAlertLabel.setText("No alerts were returned by the Central service.");
+            topAlertLabel.setForeground(UITheme.TEXT_MUTED);
+            return;
+        }
+        String severity = top.getSeverity() == null ? "UNKNOWN" : top.getSeverity().name();
+        String escapedTitle = UITheme.escapeHtml(top.getTitle() == null
+                ? "Untitled alert" : top.getTitle());
+        String escapedSource = UITheme.escapeHtml(top.getSourceIp() == null
+                ? "Unknown source" : top.getSourceIp());
+        Color color = UITheme.severityColor(severity);
+        String severityColor = color == null ? "#8A9BBF"
+                : String.format("#%02x%02x%02x", color.getRed(),
+                        color.getGreen(), color.getBlue());
+        topAlertLabel.setText("<html><b style='color:" + severityColor + "'>["
+                + UITheme.escapeHtml(severity) + "]</b> " + escapedTitle
+                + "<br><font color='#8A9BBF'>" + escapedSource + " &nbsp;·&nbsp; "
+                + com.cybnexis.util.DateUtil.format(top.getCreatedAt())
+                + "</font></html>");
     }
 
     public void stopRefresh() {

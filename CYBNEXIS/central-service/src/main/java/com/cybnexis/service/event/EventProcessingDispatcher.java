@@ -13,17 +13,20 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Component
 public class EventProcessingDispatcher {
 
     private static final Logger LOGGER =
             LoggerFactory.getLogger(EventProcessingDispatcher.class);
+    private static final int CORRELATION_STRIPES = 64;
 
     private final EventRepository eventRepository;
     private final AlertRepository alertRepository;
@@ -32,6 +35,7 @@ public class EventProcessingDispatcher {
     private final TransactionTemplate transactionTemplate;
     private final BlockingQueue<Runnable> queue;
     private final ThreadPoolExecutor workers;
+    private final ReentrantLock[] correlationLocks;
     private final Counter processedCounter;
     private final Counter failedCounter;
     private final Counter saturationCounter;
@@ -47,6 +51,10 @@ public class EventProcessingDispatcher {
         this.detectionRule = detectionRule;
         this.properties = properties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.correlationLocks = new ReentrantLock[CORRELATION_STRIPES];
+        for (int i = 0; i < CORRELATION_STRIPES; i++) {
+            this.correlationLocks[i] = new ReentrantLock();
+        }
         this.queue = new ArrayBlockingQueue<>(
                 properties.getEvents().getQueueCapacity());
         this.workers = new ThreadPoolExecutor(
@@ -127,16 +135,23 @@ public class EventProcessingDispatcher {
     }
 
     public void process(long eventId) {
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Instant leaseUntil =
+                now.plusSeconds(properties.getEvents().getLeaseSeconds());
         if (!eventRepository.claim(
                 eventId,
                 now,
-                now.plusSeconds(properties.getEvents().getLeaseSeconds()))) {
+                leaseUntil)) {
             return;
         }
+        String correlationKey = eventRepository.findCorrelationKey(eventId);
+        ReentrantLock stripe = correlationLocks[
+                Math.floorMod(correlationKey.hashCode(), CORRELATION_STRIPES)];
+        stripe.lock();
         try {
-            boolean processed = transactionTemplate.execute(
-                    status -> processClaimedEvent(eventId));
+            Boolean processed = transactionTemplate.execute(
+                    status -> processClaimedEvent(eventId, leaseUntil));
+            if (processed == null) return;
             if (processed) {
                 processedCounter.increment();
             } else {
@@ -149,23 +164,29 @@ public class EventProcessingDispatcher {
                     eventId,
                     ex.getClass().getSimpleName(),
                     Instant.now().plusSeconds(backoffSeconds()),
-                    properties.getEvents().getMaxAttempts());
+                    properties.getEvents().getMaxAttempts(),
+                    leaseUntil);
             failedCounter.increment();
+        } finally {
+            stripe.unlock();
         }
     }
 
-    private boolean processClaimedEvent(long eventId) {
+    private Boolean processClaimedEvent(long eventId, Instant leaseUntil) {
+        if (!eventRepository.ownsClaim(eventId, leaseUntil)) return null;
         var event = eventRepository.findById(eventId);
         if (event.isEmpty()) {
             eventRepository.markRetry(
                     eventId, "EVENT_RECORD_MISSING",
                     Instant.now().plusSeconds(5),
-                    properties.getEvents().getMaxAttempts());
+                    properties.getEvents().getMaxAttempts(),
+                    leaseUntil);
             return false;
         }
         CentralEvent value = event.get();
         String deploymentId = eventRepository.findDeploymentId(eventId);
-        for (RuleDetection detection : detectionRule.evaluate(value)) {
+        EventInspectionPayload payload = eventRepository.findInspectionPayload(eventId);
+        for (RuleDetection detection : detectionRule.evaluate(value, payload)) {
             eventRepository.insertDetection(
                     eventId,
                     deploymentId,
@@ -176,7 +197,7 @@ public class EventProcessingDispatcher {
                     detection.description());
             alertRepository.createForDetection(value, detection);
         }
-        eventRepository.markProcessed(eventId);
+        eventRepository.markProcessed(eventId, leaseUntil);
         return true;
     }
 

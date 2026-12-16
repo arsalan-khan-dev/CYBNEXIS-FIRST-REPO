@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
@@ -51,6 +52,7 @@ public class AlertRepository {
         return key.longValue();
     }
 
+    @Transactional
     public CentralAlert createForDetection(
             CentralEvent event, RuleDetection detection) {
         Long detectionId = jdbcTemplate.query(
@@ -92,6 +94,12 @@ public class AlertRepository {
         if (keys == null) return null;
         Object id = keys.get("ID");
         if (id == null) id = keys.get("id");
+        if (!(id instanceof Number)) {
+            id = keys.values().stream()
+                    .filter(Number.class::isInstance)
+                    .findFirst()
+                    .orElse(null);
+        }
         return id instanceof Number number ? number : null;
     }
 

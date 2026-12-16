@@ -20,12 +20,13 @@ import java.util.Set;
 public class OidcAuthenticationConfiguration {
 
     @Bean
-    JwtDecoder centralJwtDecoder(OidcProperties properties) {
+    JwtDecoder centralJwtDecoder(OidcProperties properties,
+                                 OidcSessionCutoffRepository sessionCutoffs) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder
                 .withJwkSetUri(properties.getJwkSetUri())
                 .build();
         decoder.setJwtValidator(OidcTokenValidators.forIssuerAndAudience(
-                properties.getIssuerUri(), properties.getAudience()));
+                properties.getIssuerUri(), properties.getAudience(), sessionCutoffs));
         return decoder;
     }
 

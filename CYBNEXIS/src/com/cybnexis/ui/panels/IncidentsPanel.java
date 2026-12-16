@@ -45,6 +45,7 @@ public class IncidentsPanel extends JPanel {
     private final Map<Long, CentralIncidentDto> centralIncidentsById =
             new LinkedHashMap<>();
     private JComboBox<String> filterBox;
+    private long loadGeneration;
 
     public IncidentsPanel(IncidentService incidentService) {
         this(incidentService, null);
@@ -95,6 +96,13 @@ public class IncidentsPanel extends JPanel {
         }
     }
 
+    public void clearCentralData() {
+        loadGeneration++;
+        centralIncidentsById.clear();
+        model.setRowCount(0);
+        table.clearSelection();
+    }
+
     private JPanel buildHeader() {
         JPanel p = new JPanel(new BorderLayout());
         p.setBackground(UITheme.BG_PRIMARY);
@@ -141,7 +149,7 @@ public class IncidentsPanel extends JPanel {
         createBtn.addActionListener(e      -> showCreateDialog());
         investigateBtn.addActionListener(e -> updateSelected(IncidentStatus.INVESTIGATING, null));
         resolveBtn.addActionListener(e     -> showResolveDialog());
-        closeBtn.addActionListener(e       -> updateSelected(IncidentStatus.CLOSED, null));
+        closeBtn.addActionListener(e       -> showCloseDialog());
         detailBtn.addActionListener(e      -> showDetail());
         linkedAlertBtn.addActionListener(e -> showLinkedAlert());
 
@@ -153,6 +161,7 @@ public class IncidentsPanel extends JPanel {
     // ── Data ──────────────────────────────────────────────────
     private void loadIncidents() {
         String filter = (String) filterBox.getSelectedItem();
+        long generation = ++loadGeneration;
         new SwingWorker<IncidentRows, Void>() {
             @Override protected IncidentRows doInBackground() throws Exception {
                 if (useCentral()) {
@@ -190,6 +199,7 @@ public class IncidentsPanel extends JPanel {
                 return new IncidentRows(filtered, Map.of());
             }
             @Override protected void done() {
+                if (isCancelled() || generation != loadGeneration) return;
                 try {
                     IncidentRows rows = get();
                     centralIncidentsById.clear();
@@ -277,6 +287,12 @@ public class IncidentsPanel extends JPanel {
                 catch (Exception ex) { showServiceError(ex); }
             }
         }.execute();
+    }
+
+    private void showCloseDialog() {
+        String notes = JOptionPane.showInputDialog(this,
+                "Enter closure notes:", "Close Incident", JOptionPane.QUESTION_MESSAGE);
+        if (notes != null) updateSelected(IncidentStatus.CLOSED, notes);
     }
 
     private void updateSelected(IncidentStatus status, String notes) {

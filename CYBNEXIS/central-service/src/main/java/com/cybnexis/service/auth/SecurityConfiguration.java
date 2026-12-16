@@ -69,6 +69,7 @@ public class SecurityConfiguration {
                                 "/api/v1/health/live",
                                 "/api/v1/health/ready").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
                         .requestMatchers("/api/v1/collector/**")
                         .hasAuthority("COLLECTOR")
                         .requestMatchers("/api/v1/events/**").authenticated()

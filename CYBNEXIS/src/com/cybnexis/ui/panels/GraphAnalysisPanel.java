@@ -4,6 +4,12 @@ import com.cybnexis.dsa.BFSTraversal;
 import com.cybnexis.dsa.CyberGraph;
 import com.cybnexis.dsa.DFSTraversal;
 import com.cybnexis.intelligence.AttackGraphBuilder;
+import com.cybnexis.integration.CentralApiException;
+import com.cybnexis.integration.CentralDomainAdapter;
+import com.cybnexis.integration.dto.CentralEventDto;
+import com.cybnexis.integration.event.CentralEventPage;
+import com.cybnexis.integration.event.CentralEventService;
+import com.cybnexis.integration.mode.BackendModeRouter;
 import com.cybnexis.model.Detection;
 import com.cybnexis.model.NetworkEvent;
 import com.cybnexis.repository.DetectionRepository;
@@ -30,17 +36,35 @@ public class GraphAnalysisPanel extends JPanel {
     private final AttackGraphBuilder   graphBuilder;
     private final DetectionRepository  detectionRepo;
     private final NetworkEventRepository eventRepo;
+    private final CentralEventService centralEventService;
+    private final BackendModeRouter backendModeRouter;
 
     private GraphCanvas canvas;
+    private CyberGraph activeGraph;
     private JTextField  startNodeField;
     private JTextArea   resultArea;
     private JLabel      statsLabel;
+    private long loadGeneration;
 
     public GraphAnalysisPanel(DetectionRepository detectionRepo,
                                NetworkEventRepository eventRepo) {
+        this(detectionRepo, eventRepo, null, null);
+    }
+
+    public GraphAnalysisPanel(CentralEventService centralEventService,
+                              BackendModeRouter backendModeRouter) {
+        this(null, null, centralEventService, backendModeRouter);
+    }
+
+    private GraphAnalysisPanel(DetectionRepository detectionRepo,
+                               NetworkEventRepository eventRepo,
+                               CentralEventService centralEventService,
+                               BackendModeRouter backendModeRouter) {
         this.detectionRepo  = detectionRepo;
         this.eventRepo      = eventRepo;
         this.graphBuilder   = new AttackGraphBuilder();
+        this.centralEventService = centralEventService;
+        this.backendModeRouter = backendModeRouter;
 
         setBackground(UITheme.BG_PRIMARY);
         setLayout(new BorderLayout(0, UITheme.PAD_MD));
@@ -60,7 +84,9 @@ public class GraphAnalysisPanel extends JPanel {
         p.setBorder(new EmptyBorder(0,0,UITheme.PAD_SM,0));
 
         JLabel title = UITheme.iconLabel("Attack Relationship Graph", UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.GRAPH);
-        JLabel sub   = UITheme.label("BFS explores neighbours level-by-level · DFS follows deep chains · Connections are analyst leads, not confirmed coordination",
+        JLabel sub   = UITheme.label(backendModeRouter != null
+                ? "Central event and detection records · BFS/DFS relationships are investigative leads, not proof"
+                : "BFS explores neighbours level-by-level · DFS follows deep chains · Connections are analyst leads, not confirmed coordination",
                                      UITheme.FONT_SMALL, UITheme.TEXT_MUTED);
         statsLabel   = UITheme.label("Nodes: 0  Edges: 0", UITheme.FONT_SMALL, UITheme.ACCENT_CYAN);
 
@@ -104,7 +130,14 @@ public class GraphAnalysisPanel extends JPanel {
         JButton clearBtn = UITheme.ghostButton("Clear Graph", UIIcons.Name.CLEAR);
         clearBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         clearBtn.setMaximumSize(new Dimension(200, 36));
-        clearBtn.addActionListener(e -> { graphBuilder.clear(); canvas.setGraph(null, null, null); statsLabel.setText("Nodes: 0  Edges: 0"); });
+        clearBtn.addActionListener(e -> {
+            graphBuilder.clear();
+            if (activeGraph != null) activeGraph.clear();
+            activeGraph = null;
+            canvas.setGraph(null, null, null);
+            statsLabel.setText("Nodes: 0  Edges: 0");
+            resultArea.setText("Graph cleared.");
+        });
 
         p.add(buildBtn); p.add(Box.createVerticalStrut(8)); p.add(clearBtn);
         p.add(Box.createVerticalStrut(UITheme.PAD_MD));
@@ -157,41 +190,133 @@ public class GraphAnalysisPanel extends JPanel {
 
     // ── Build graph ───────────────────────────────────────────
     private void buildGraph() {
-        new SwingWorker<Void, Void>() {
+        long generation = ++loadGeneration;
+        new SwingWorker<CyberGraph, Void>() {
             List<Detection> detections;
             List<NetworkEvent> events;
 
-            @Override protected Void doInBackground() throws Exception {
+            @Override protected CyberGraph doInBackground() throws Exception {
+                if (backendModeRouter != null && !backendModeRouter.isLegacy()) {
+                    backendModeRouter.requireCentralOperation();
+                    if (centralEventService == null) {
+                        throw new IllegalStateException("Central event service is unavailable.");
+                    }
+                    return buildCentralGraph();
+                }
                 detections = detectionRepo.findRecent(50);
                 events     = eventRepo.findRecent(50);
                 graphBuilder.clear();
                 graphBuilder.addEvents(detections, events);
-                return null;
+                return graphBuilder.getGraph();
             }
             @Override protected void done() {
-                CyberGraph g = graphBuilder.getGraph();
-                statsLabel.setText("Nodes: " + g.nodeCount() + "  Edges: " + g.edgeCount());
-                canvas.setGraph(g, null, null);
-                StringBuilder sb = new StringBuilder();
-                sb.append("Graph built: ").append(g.nodeCount()).append(" nodes, ")
-                  .append(g.edgeCount()).append(" edges.\n\nAvailable nodes:\n");
-                int shown = 0;
-                for (String id : g.getNodes().keySet()) {
-                    if (shown++ >= 20) { sb.append("  ... (").append(g.nodeCount() - 20).append(" more)\n"); break; }
-                    sb.append("  ").append(id).append("\n");
+                if (generation != loadGeneration) return;
+                try {
+                    activeGraph = get();
+                    CyberGraph g = activeGraph;
+                    statsLabel.setText("Nodes: " + g.nodeCount() + "  Edges: " + g.edgeCount());
+                    canvas.setGraph(g, null, null);
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("Graph built from service records: ").append(g.nodeCount())
+                      .append(" nodes, ").append(g.edgeCount()).append(" edges.\n\nAvailable nodes:\n");
+                    int shown = 0;
+                    for (String id : g.getNodes().keySet()) {
+                        if (shown++ >= 20) {
+                            sb.append("  ... (").append(g.nodeCount() - 20).append(" more)\n");
+                            break;
+                        }
+                        sb.append("  ").append(id).append("\n");
+                    }
+                    sb.append("\nEnter a node ID above and click BFS or DFS.");
+                    resultArea.setText(sb.toString());
+                } catch (Exception ex) {
+                    showGraphError(ex);
                 }
-                sb.append("\nEnter a node ID above and click BFS or DFS.");
-                resultArea.setText(sb.toString());
             }
         }.execute();
+    }
+
+    public void clearCentralData() {
+        if (backendModeRouter == null || backendModeRouter.isLegacy()) return;
+        loadGeneration++;
+        if (activeGraph != null) activeGraph.clear();
+        activeGraph = null;
+        canvas.setGraph(null, null, null);
+        statsLabel.setText("Nodes: 0  Edges: 0");
+        resultArea.setText("Sign in to Central to load graph records.");
+    }
+
+    private CyberGraph buildCentralGraph() throws CentralApiException {
+        CyberGraph graph = new CyberGraph(false);
+        Long cursor = null;
+        int pages = 0;
+        List<NetworkEvent> events = new ArrayList<>();
+        while (++pages <= 5) {
+            CentralEventPage page = centralEventService.list(cursor, 100);
+            for (CentralEventDto dto : page.events()) {
+                var adapted = CentralDomainAdapter.toCentralNetworkEvent(dto);
+                if (adapted == null) continue;
+                NetworkEvent event = adapted.legacyView();
+                events.add(event);
+                String eventNode = "EVT:" + dto.id();
+                String source = usable(event.getSourceIp()) ? "IP:" + event.getSourceIp() : null;
+                String destination = usable(event.getDestIp()) ? "HOST:" + event.getDestIp() : null;
+                graph.addNode(eventNode, "EVENT",
+                        usable(event.getEventType()) ? event.getEventType() : "Central event");
+                if (source != null) {
+                    graph.addNode(source, "IP", event.getSourceIp());
+                    graph.addEdge(source, eventNode, "CENTRAL_EVENT");
+                }
+                if (destination != null) {
+                    graph.addNode(destination, "HOST", event.getDestIp());
+                    graph.addEdge(eventNode, destination, "DESTINATION");
+                }
+                if (dto.detections() != null) {
+                    int detectionIndex = 0;
+                    for (var detection : dto.detections()) {
+                        String detectionNode = "DET:" + dto.id() + ":" + detectionIndex++;
+                        String label = usable(detection.ruleCode())
+                                ? detection.ruleCode() : "Detection";
+                        graph.addNode(detectionNode, "SIGNATURE", label);
+                        graph.addEdge(eventNode, detectionNode, "CENTRAL_DETECTION");
+                        if (source != null && usable(detection.matchedSignature())) {
+                            String signatureNode = "SIG:" + detection.matchedSignature().hashCode();
+                            graph.addNode(signatureNode, "SIGNATURE", detection.matchedSignature());
+                            graph.addEdge(source, signatureNode, "MATCHED_SIGNATURE");
+                        }
+                    }
+                }
+            }
+            if (page.nextCursor() == null || page.nextCursor().equals(cursor)) break;
+            cursor = page.nextCursor();
+        }
+        for (int i = 0; i < events.size(); i++) {
+            NetworkEvent a = events.get(i);
+            if (a.getDestPort() <= 0 || !usable(a.getSourceIp())) continue;
+            for (int j = i + 1; j < events.size() && j < i + 20; j++) {
+                NetworkEvent b = events.get(j);
+                if (a.getDestPort() == b.getDestPort()
+                        && usable(b.getSourceIp())
+                        && !a.getSourceIp().equals(b.getSourceIp())) {
+                    graph.addEdge("IP:" + a.getSourceIp(), "IP:" + b.getSourceIp(),
+                            "SHARED_DESTINATION_PORT:" + a.getDestPort());
+                }
+            }
+        }
+        return graph;
+    }
+
+    private static boolean usable(String value) {
+        return value != null && !value.isBlank();
     }
 
     // ── BFS ───────────────────────────────────────────────────
     private void runBFS() {
         String start = startNodeField.getText().trim();
         if (start.isEmpty()) { JOptionPane.showMessageDialog(this, "Enter a start node (e.g. IP:203.0.113.42)"); return; }
-        if (graphBuilder.nodeCount() == 0) { JOptionPane.showMessageDialog(this, "Build the graph first using the 'Build Graph' button."); return; }
-        BFSTraversal.BFSResult result = graphBuilder.runBFS(start, 5);
+        CyberGraph graph = activeGraph;
+        if (graph == null || graph.nodeCount() == 0) { JOptionPane.showMessageDialog(this, "Build the graph first using the 'Build Graph' button."); return; }
+        BFSTraversal.BFSResult result = new BFSTraversal(graph).run(start, 5);
         StringBuilder sb = new StringBuilder("BFS from: " + start + "\n");
         sb.append("Visit order:\n");
         int i = 1;
@@ -200,21 +325,31 @@ public class GraphAnalysisPanel extends JPanel {
               .append(" (level ").append(result.levelMap.getOrDefault(n, -1)).append(")\n");
         }
         resultArea.setText(sb.toString());
-        canvas.setGraph(graphBuilder.getGraph(), result.visitOrder, null);
+        canvas.setGraph(graph, result.visitOrder, null);
     }
 
     // ── DFS ───────────────────────────────────────────────────
     private void runDFS() {
         String start = startNodeField.getText().trim();
         if (start.isEmpty()) { JOptionPane.showMessageDialog(this, "Enter a start node (e.g. IP:203.0.113.42)"); return; }
-        if (graphBuilder.nodeCount() == 0) { JOptionPane.showMessageDialog(this, "Build the graph first using the 'Build Graph' button."); return; }
-        DFSTraversal.DFSResult result = graphBuilder.runDFS(start);
+        CyberGraph graph = activeGraph;
+        if (graph == null || graph.nodeCount() == 0) { JOptionPane.showMessageDialog(this, "Build the graph first using the 'Build Graph' button."); return; }
+        DFSTraversal.DFSResult result = new DFSTraversal(graph).run(start);
         StringBuilder sb = new StringBuilder("DFS from: " + start + "\n");
         sb.append("Discovery order:\n");
         int i = 1;
         for (String n : result.visitOrder) sb.append(i++).append(". ").append(n).append("\n");
         resultArea.setText(sb.toString());
-        canvas.setGraph(graphBuilder.getGraph(), null, result.visitOrder);
+        canvas.setGraph(graph, null, result.visitOrder);
+    }
+
+    private void showGraphError(Exception exception) {
+        Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+        String message = cause instanceof CentralApiException apiException
+                ? com.cybnexis.integration.DesktopApiErrorMapper.map(apiException).safeMessage()
+                : "Central graph records could not be loaded.";
+        JOptionPane.showMessageDialog(this, message, "Graph Load Failed",
+                JOptionPane.ERROR_MESSAGE);
     }
 
     // ══ Inner class: Graph Canvas ═════════════════════════════

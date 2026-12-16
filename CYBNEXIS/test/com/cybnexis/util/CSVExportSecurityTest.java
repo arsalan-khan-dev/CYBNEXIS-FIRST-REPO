@@ -1,10 +1,13 @@
 package com.cybnexis.util;
 
-import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import com.cybnexis.model.Alert;
+import com.cybnexis.model.AuditLog;
+import com.cybnexis.model.Incident;
 import com.cybnexis.model.enums.AlertStatus;
+import com.cybnexis.model.enums.IncidentStatus;
 import com.cybnexis.model.enums.Severity;
 
 public final class CSVExportSecurityTest {
@@ -19,16 +22,50 @@ public final class CSVExportSecurityTest {
         alert.setStatus(AlertStatus.NEW);
         alert.setCreatedAt(java.time.LocalDateTime.now());
 
-        File target = File.createTempFile("cybnexis-csv-security-", ".csv");
+        java.nio.file.Path target = java.nio.file.Path.of(
+                "build", "test-work", "csv-export-security.csv");
+        Files.createDirectories(target.getParent());
         try {
             CSVExporter.exportAlerts(new ArrayList<>(java.util.List.of(alert)),
-                    target.getAbsolutePath());
-            String csv = Files.readString(target.toPath());
+                    target.toString());
+            String csv = Files.readString(target);
             if (!csv.contains("\"'-1+SUM(1,1)\"")) {
                 throw new AssertionError("Formula-like negative text was not neutralized.");
             }
         } finally {
-            Files.deleteIfExists(target.toPath());
+            Files.deleteIfExists(target);
+        }
+
+        Path incidentTarget = target.resolveSibling("csv-incident-security.csv");
+        Incident incident = new Incident();
+        incident.setTitle("=1+1");
+        incident.setStatus(IncidentStatus.OPEN);
+        incident.setSeverity(Severity.MEDIUM);
+        incident.setResolutionNotes("@SUM(A1:A2)");
+        try {
+            CSVExporter.exportIncidents(
+                    java.util.List.of(incident), incidentTarget.toString());
+            String csv = Files.readString(incidentTarget);
+            if (!csv.contains("'=1+1") || !csv.contains("'@SUM(A1:A2)")) {
+                throw new AssertionError("Incident formulas were not neutralized.");
+            }
+        } finally {
+            Files.deleteIfExists(incidentTarget);
+        }
+
+        Path auditTarget = target.resolveSibling("csv-audit-security.csv");
+        AuditLog audit = new AuditLog();
+        audit.setUsername("\t+SUM(1,1)");
+        audit.setDetail("＝SUM(A1:A2)");
+        try {
+            CSVExporter.exportAuditLog(
+                    java.util.List.of(audit), auditTarget.toString());
+            String csv = Files.readString(auditTarget);
+            if (!csv.contains("'\t+SUM(1,1)") || !csv.contains("'＝SUM(A1:A2)")) {
+                throw new AssertionError("Audit-log formulas were not neutralized.");
+            }
+        } finally {
+            Files.deleteIfExists(auditTarget);
         }
 
         Alert negative = new Alert();
@@ -61,6 +98,7 @@ public final class CSVExportSecurityTest {
                 (String) neutralizer.invoke(null, "-1.25e-3"))) {
             throw new AssertionError("Legitimate negative numeric text was changed.");
         }
+        Files.deleteIfExists(target.getParent());
         System.out.println("CSV export security tests passed (formula and negative numeric checks).");
     }
 }

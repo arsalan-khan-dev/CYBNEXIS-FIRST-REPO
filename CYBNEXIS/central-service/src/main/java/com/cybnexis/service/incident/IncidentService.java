@@ -100,8 +100,10 @@ public class IncidentService {
         OrganizationContext context = organizationContextProvider.requireCurrent();
         CentralIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Incident not found."));
-        if (!alertRepository.findById(alertId).isPresent()) {
-            throw new ResourceNotFoundException("Alert not found.");
+        var alert = alertRepository.findById(alertId)
+                .orElseThrow(() -> new ResourceNotFoundException("Alert not found."));
+        if (AlertStatus.CLOSED.name().equals(alert.status())) {
+            throw new InvalidStateException("A closed alert cannot be linked to an incident.");
         }
         try {
             incidentRepository.linkAlert(incidentId, alertId);

@@ -13,6 +13,7 @@ import java.util.List;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -125,6 +126,26 @@ class OidcAuthenticationTests {
     @Test
     void malformedTokenIsRejectedWithoutDetails() throws Exception {
         reject("not-a-jwt");
+    }
+
+    @Test
+    void logoutCutsOffPreviouslyIssuedAccessToken() throws Exception {
+        Instant now = Instant.now();
+        String oldToken = OidcTestTokens.sign(
+                OidcTestTokens.ISSUER, "logout-operator",
+                List.of(OidcTestTokens.AUDIENCE), now.minusSeconds(5),
+                now.plusSeconds(300), List.of("SECURITY_ANALYST"),
+                OidcTestTokens.SIGNING_KEY);
+
+        mockMvc.perform(get("/api/v1/me")
+                        .header("Authorization", "Bearer " + oldToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header("Authorization", "Bearer " + oldToken))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/me")
+                        .header("Authorization", "Bearer " + oldToken))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

@@ -30,7 +30,9 @@ public final class ForensicsStabilityTest {
         check(verifier.verifyDetailed(noHash) == IntegrityVerifier.VerificationResult.FAIL_NO_HASH_STORED,
                 "missing hash is detected");
 
-        Path file = Files.createTempFile("cybnexis-evidence-", ".txt");
+        Path workDirectory = Path.of("build", "test-work", "forensics");
+        Files.createDirectories(workDirectory);
+        Path file = workDirectory.resolve("evidence-integrity.txt");
         try {
             Files.writeString(file, "integrity fixture", StandardCharsets.UTF_8);
             Evidence evidence = new Evidence();
@@ -54,7 +56,20 @@ public final class ForensicsStabilityTest {
         check(timeline.build(null, null).size() == 1,
                 "timeline handles missing evidence and event lists");
 
-        Path evidenceDirectory = Files.createTempDirectory("cybnexis-evidence-");
+        Evidence missingTimeFirst = new Evidence();
+        missingTimeFirst.setTitle("first missing-time evidence");
+        missingTimeFirst.setCollectedAt(null);
+        Evidence missingTimeSecond = new Evidence();
+        missingTimeSecond.setTitle("second missing-time evidence");
+        missingTimeSecond.setCollectedAt(null);
+        List<TimelineBuilder.TimelineEntry> timelineEntries = timeline.build(
+                List.of(missingTimeFirst, missingTimeSecond), List.of());
+        check(timelineEntries.get(0).summary.contains("first missing-time evidence")
+                        && timelineEntries.get(1).summary.contains("second missing-time evidence"),
+                "timeline comparator preserves stable order for equal null timestamps");
+
+        Path evidenceDirectory = workDirectory.resolve("collected");
+        Files.createDirectories(evidenceDirectory);
         try {
             EvidenceCollector collector = new EvidenceCollector(evidenceDirectory.toString());
             FakeEvidenceRepository repository = new FakeEvidenceRepository();
@@ -71,6 +86,8 @@ public final class ForensicsStabilityTest {
         } finally {
             Files.deleteIfExists(evidenceDirectory);
         }
+        Files.deleteIfExists(file);
+        Files.deleteIfExists(workDirectory);
 
         System.out.println("Forensics stability tests passed (" + assertions + " assertions).");
     }

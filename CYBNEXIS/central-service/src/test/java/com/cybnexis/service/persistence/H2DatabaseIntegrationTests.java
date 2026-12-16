@@ -48,7 +48,7 @@ class H2DatabaseIntegrationTests {
         assertThat(deploymentIdentityRepository.findDeploymentIds())
                 .containsExactly("h2-integration");
         assertThat(flyway.info().applied()).extracting("version")
-                .extracting(Object::toString).containsExactly("1", "2", "3", "4");
+                .extracting(Object::toString).containsExactly("1", "2", "3", "4", "5");
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT last_verified_at FROM service_deployment WHERE singleton_id = 1",
                 Timestamp.class)).isNotNull();
@@ -58,7 +58,7 @@ class H2DatabaseIntegrationTests {
     void repeatedMigrationIsIdempotentAndChecksumValidationFailsClosed() throws SQLException {
         flyway.migrate();
         assertThat(flyway.info().applied()).extracting("version")
-                .extracting(Object::toString).containsExactly("1", "2", "3", "4");
+                .extracting(Object::toString).containsExactly("1", "2", "3", "4", "5");
 
         String historyTable = quotedFlywayHistoryTable();
         Integer checksum = jdbcTemplate.queryForObject(

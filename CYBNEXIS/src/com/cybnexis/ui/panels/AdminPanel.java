@@ -71,15 +71,24 @@ public class AdminPanel extends JPanel {
         add(buildHeader(), BorderLayout.NORTH);
         add(buildTabs(),   BorderLayout.CENTER);
 
-        loadAll();
+        if (backendModeRouter == null || backendModeRouter.isLegacy()
+                || backendModeRouter.isCentralOperational()) {
+            loadAll();
+        }
     }
 
     private JPanel buildHeader() {
         JPanel p = new JPanel(new BorderLayout());
         p.setBackground(UITheme.BG_PRIMARY);
         p.setBorder(new EmptyBorder(0,0,UITheme.PAD_SM,0));
-        JLabel title = UITheme.iconLabel("Administration", UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.SETTINGS);
-        JLabel sub   = UITheme.label("User management · Role-based access control · Audit log — Admin access only",
+        boolean centralMode = backendModeRouter != null
+                && !backendModeRouter.isLegacy();
+        JLabel title = UITheme.iconLabel(
+                centralMode ? "Central Audit Log" : "Administration",
+                UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.SETTINGS);
+        JLabel sub   = UITheme.label(centralMode
+                ? "Audited Central service records · read-only view"
+                : "User management · Role-based access control · Audit log — Admin access only",
                                      UITheme.FONT_SMALL, UITheme.TEXT_MUTED);
         JPanel left = new JPanel(new GridLayout(2,1)); left.setBackground(UITheme.BG_PRIMARY);
         left.add(title); left.add(sub);
@@ -93,7 +102,9 @@ public class AdminPanel extends JPanel {
         tabs.setForeground(UITheme.TEXT_PRIMARY);
         tabs.setFont(UITheme.FONT_SUBHEADING);
 
-        tabs.addTab("User Management", buildUserTab());
+        boolean centralMode = backendModeRouter != null
+                && !backendModeRouter.isLegacy();
+        if (!centralMode) tabs.addTab("User Management", buildUserTab());
         tabs.addTab("Audit Log",       buildAuditTab());
         return tabs;
     }
@@ -145,7 +156,23 @@ public class AdminPanel extends JPanel {
     }
 
     // ── Data loading ──────────────────────────────────────────
-    private void loadAll() { loadUsers(); loadAuditLog(); }
+    private void loadAll() {
+        if (backendModeRouter == null || backendModeRouter.isLegacy()) {
+            loadUsers();
+        }
+        loadAuditLog();
+    }
+
+    public void refreshCentralData() {
+        if (backendModeRouter != null && backendModeRouter.isCentralOperational()) {
+            loadAuditLog();
+        }
+    }
+
+    public void clearCentralData() {
+        auditModel.setRowCount(0);
+        auditTable.clearSelection();
+    }
 
     private void loadUsers() {
         new SwingWorker<List<User>, Void>() {
@@ -170,6 +197,11 @@ public class AdminPanel extends JPanel {
     }
 
     private void loadAuditLog() {
+        if (backendModeRouter != null && !backendModeRouter.isLegacy()
+                && !backendModeRouter.isCentralOperational()) {
+            auditModel.setRowCount(0);
+            return;
+        }
         new SwingWorker<List<AuditLog>, Void>() {
             @Override protected List<AuditLog> doInBackground() throws Exception {
                 if (useCentral()) {

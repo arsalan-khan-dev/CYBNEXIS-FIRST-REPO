@@ -31,6 +31,7 @@ public final class CentralDtoAdapterTest {
         testInvalidIdentifiers();
         testErrorMapping();
         testLegacyModelCompatibility();
+        testHostTcpConnSummaryExtractionAndFallbacks();
         System.out.println("Desktop central DTO adapter tests passed.");
     }
 
@@ -271,6 +272,90 @@ public final class CentralDtoAdapterTest {
                 || alert.getAssignedTo() != null
                 || incident.getInvestigatorId() != null) {
             throw new AssertionError("Legacy compatibility mapping introduced fabricated IDs.");
+        }
+    }
+
+    private static void testHostTcpConnSummaryExtractionAndFallbacks() throws Exception {
+        CentralEventDto hostConn = CentralEventDto.from(JsonParser.parseObject("""
+                {"id":50,"sourceKind":"SYSLOG","eventType":"SYSLOG_RFC5424",
+                 "sourceAddress":"127.0.0.1","destinationAddress":null,
+                 "sourcePort":null,"destinationPort":null,"protocol":"UDP",
+                 "provenance":"UNKNOWN","simulationOrigin":false,
+                 "protocolContext":{"protocol":"SYSLOG_RFC5424",
+                   "exporterAddress":"127.0.0.1","messageId":"HOST_TCP_CONN",
+                   "originalMessage":"Host-local passive TCP connection observed: 192.168.18.19:51715 -> 3.161.104.31:443 (ESTABLISHED, pid=3664)",
+                   "structuredData":"{\\"elements\\":[{\\"id\\":\\"hostflow@32473\\",\\"params\\":{\\"scope\\":\\"host-local\\",\\"proto\\":\\"TCP\\",\\"localIp\\":\\"192.168.18.19\\",\\"localPort\\":\\"51715\\",\\"remoteIp\\":\\"3.161.104.31\\",\\"remotePort\\":\\"443\\",\\"state\\":\\"ESTABLISHED\\",\\"pid\\":\\"3664\\"}}]}"}}
+                """));
+        var summary = CentralDomainAdapter.extractHostFlowSummary(hostConn);
+        if (summary == null
+                || !"192.168.18.19".equals(summary.localIp())
+                || !Integer.valueOf(51715).equals(summary.localPort())
+                || !"3.161.104.31".equals(summary.remoteIp())
+                || !Integer.valueOf(443).equals(summary.remotePort())
+                || summary.protocol() != Protocol.TCP) {
+            throw new AssertionError("HOST_TCP_CONN summary extraction failed.");
+        }
+        var mapped = CentralDomainAdapter.toCentralNetworkEvent(hostConn);
+        if (mapped == null
+                || mapped.provenance() != CentralProvenance.UNKNOWN
+                || !"192.168.18.19".equals(mapped.legacyView().getSourceIp())
+                || mapped.legacyView().getSourcePort() != 51715
+                || !"3.161.104.31".equals(mapped.legacyView().getDestIp())
+                || mapped.legacyView().getDestPort() != 443
+                || mapped.legacyView().getProtocol() != Protocol.TCP
+                || !"127.0.0.1".equals(hostConn.sourceAddress())
+                || !"UDP".equals(hostConn.protocol())) {
+            throw new AssertionError("HOST_TCP_CONN adaptation or transport preservation failed.");
+        }
+
+        // Ordinary Syslog must remain unchanged
+        CentralEventDto ordinary = CentralEventDto.from(JsonParser.parseObject("""
+                {"id":51,"sourceKind":"SYSLOG","eventType":"SYSLOG_RFC5424",
+                 "sourceAddress":"192.0.2.50","protocol":"UDP","provenance":"UNKNOWN",
+                 "protocolContext":{"protocol":"SYSLOG_RFC5424","messageId":"AUTH",
+                   "structuredData":"{\\"elements\\":[{\\"id\\":\\"hostflow@32473\\",\\"params\\":{\\"localIp\\":\\"1.2.3.4\\"}}]}"}}
+                """));
+        if (CentralDomainAdapter.extractHostFlowSummary(ordinary) != null
+                || !"192.0.2.50".equals(CentralDomainAdapter.toCentralNetworkEvent(ordinary).legacyView().getSourceIp())) {
+            throw new AssertionError("Ordinary Syslog event should not use HOST_TCP_CONN override.");
+        }
+
+        // Malformed JSON and unsupported SD-ID must fail safely
+        CentralEventDto malformed = CentralEventDto.from(JsonParser.parseObject("""
+                {"id":52,"sourceKind":"SYSLOG","eventType":"SYSLOG_RFC5424",
+                 "sourceAddress":"127.0.0.1","protocol":"UDP","provenance":"UNKNOWN",
+                 "protocolContext":{"protocol":"SYSLOG_RFC5424","messageId":"HOST_TCP_CONN",
+                   "structuredData":"{broken-json"}}
+                """));
+        if (CentralDomainAdapter.extractHostFlowSummary(malformed) != null) {
+            throw new AssertionError("Malformed structuredData must not produce HostFlowSummary.");
+        }
+
+        CentralEventDto unsupported = CentralEventDto.from(JsonParser.parseObject("""
+                {"id":53,"sourceKind":"SYSLOG","eventType":"SYSLOG_RFC5424",
+                 "sourceAddress":"127.0.0.1","protocol":"UDP","provenance":"UNKNOWN",
+                 "protocolContext":{"protocol":"SYSLOG_RFC5424","messageId":"HOST_TCP_CONN",
+                   "structuredData":"{\\"elements\\":[{\\"id\\":\\"other@999\\",\\"params\\":{\\"localIp\\":\\"10.0.0.1\\"}}]}"}}
+                """));
+        if (CentralDomainAdapter.extractHostFlowSummary(unsupported) != null) {
+            throw new AssertionError("Unsupported SD-ID must not produce HostFlowSummary.");
+        }
+
+        // Partial/invalid fields must remain null rather than fabricated
+        CentralEventDto partial = CentralEventDto.from(JsonParser.parseObject("""
+                {"id":54,"sourceKind":"SYSLOG","eventType":"SYSLOG_RFC5424",
+                 "sourceAddress":"127.0.0.1","protocol":"UDP","provenance":"UNKNOWN",
+                 "protocolContext":{"protocol":"SYSLOG_RFC5424","messageId":"HOST_TCP_CONN",
+                   "structuredData":"{\\"elements\\":[{\\"id\\":\\"hostflow@32473\\",\\"params\\":{\\"proto\\":\\"TCP\\",\\"localIp\\":\\"192.168.18.19\\",\\"localPort\\":\\"bad\\",\\"remotePort\\":\\"70000\\"}}]}"}}
+                """));
+        var partialSummary = CentralDomainAdapter.extractHostFlowSummary(partial);
+        if (partialSummary == null
+                || !"192.168.18.19".equals(partialSummary.localIp())
+                || partialSummary.localPort() != null
+                || partialSummary.remoteIp() != null
+                || partialSummary.remotePort() != null
+                || partialSummary.protocol() != Protocol.TCP) {
+            throw new AssertionError("Partial/invalid HOST_TCP_CONN fields were fabricated or mishandled.");
         }
     }
 }

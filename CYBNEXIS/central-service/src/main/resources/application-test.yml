@@ -10,3 +10,9 @@ server:
   port: 0
   ssl:
     enabled: false
+
+cybnexis:
+  detection:
+    brute-force:
+      threshold: 1
+      cooldown-seconds: 0

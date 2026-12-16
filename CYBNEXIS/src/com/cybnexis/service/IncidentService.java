@@ -3,6 +3,7 @@ package com.cybnexis.service;
 import com.cybnexis.model.Incident;
 import com.cybnexis.model.User;
 import com.cybnexis.model.enums.IncidentStatus;
+import com.cybnexis.model.enums.Role;
 import com.cybnexis.model.enums.Severity;
 import com.cybnexis.repository.IncidentRepository;
 
@@ -40,21 +41,27 @@ public class IncidentService {
     }
 
     public void updateStatus(long id, IncidentStatus status, String notes) throws SQLException {
+        throw new SecurityException("An active CYBNEXIS operator is required to change incident status.");
+    }
+
+    public void updateStatus(long id, IncidentStatus status, String notes, User performer) throws SQLException {
+        requireActiveOperator(performer);
         if (id <= 0) throw new IllegalArgumentException("A valid incident ID is required.");
         if (status == null) throw new IllegalArgumentException("A valid incident status is required.");
         if (notes != null && notes.length() > 4000) {
             throw new IllegalArgumentException("Resolution notes must be at most 4000 characters.");
         }
+        if ((status == IncidentStatus.RESOLVED || status == IncidentStatus.CLOSED)
+                && (notes == null || notes.isBlank())) {
+            throw new IllegalArgumentException("Resolution or closure notes are required.");
+        }
         Incident inc = repo.findById(id);
         if (inc == null) throw new IllegalArgumentException("Incident does not exist.");
-        inc.setStatus(status);
-        if (notes != null && !notes.isBlank()) inc.setResolutionNotes(notes);
-        repo.update(inc);
-    }
-
-    public void updateStatus(long id, IncidentStatus status, String notes, User performer) throws SQLException {
-        requireActiveOperator(performer);
-        updateStatus(id, status, notes);
+        if (!isValidTransition(inc.getStatus(), status)) {
+            throw new IllegalStateException("The incident status transition is not allowed.");
+        }
+        repo.transitionStatus(id, inc.getStatus(), status,
+                notes == null ? null : notes.trim(), performer);
     }
 
     public void update(Incident inc) throws SQLException {
@@ -71,26 +78,45 @@ public class IncidentService {
         }
         if (inc.getSeverity() == null) throw new IllegalArgumentException("Incident severity is required.");
         if (inc.getStatus() == null) throw new IllegalArgumentException("Incident status is required.");
+        Incident current = repo.findById(inc.getId());
+        if (current == null) throw new IllegalArgumentException("Incident does not exist.");
+        if (current.getStatus() != inc.getStatus()) {
+            throw new IllegalArgumentException("Use updateStatus to change an incident status.");
+        }
         inc.setTitle(inc.getTitle().trim());
         if (inc.getDescription() != null) inc.setDescription(inc.getDescription().trim());
         repo.update(inc);
     }
 
     public void linkAlert(long incidentId, long alertId) throws SQLException {
+        throw new SecurityException("An active CYBNEXIS operator is required to link an alert.");
+    }
+
+    public void linkAlert(long incidentId, long alertId, User performer) throws SQLException {
+        requireActiveOperator(performer);
         if (incidentId <= 0) throw new IllegalArgumentException("A valid incident ID is required.");
         if (alertId <= 0) throw new IllegalArgumentException("A valid alert ID is required.");
         repo.linkAlert(incidentId, alertId);
     }
 
-    public void linkAlert(long incidentId, long alertId, User performer) throws SQLException {
-        requireActiveOperator(performer);
-        linkAlert(incidentId, alertId);
+    private void requireActiveOperator(User performer) {
+        if (performer == null || performer.getId() <= 0 || !performer.isActive()
+                || performer.getUsername() == null || performer.getUsername().isBlank()
+                || (performer.getRole() != Role.ADMIN && performer.getRole() != Role.ANALYST)) {
+            throw new SecurityException("An active authorized CYBNEXIS operator is required.");
+        }
     }
 
-    private void requireActiveOperator(User performer) {
-        if (performer == null || !performer.isActive()) {
-            throw new SecurityException("An active CYBNEXIS user is required.");
-        }
+    private boolean isValidTransition(IncidentStatus current, IncidentStatus target) {
+        if (current == null || target == null) return false;
+        return switch (current) {
+            case OPEN -> target == IncidentStatus.INVESTIGATING
+                    || target == IncidentStatus.CLOSED;
+            case INVESTIGATING -> target == IncidentStatus.RESOLVED
+                    || target == IncidentStatus.CLOSED;
+            case RESOLVED -> target == IncidentStatus.CLOSED;
+            case CLOSED -> false;
+        };
     }
 
     public List<Incident> getAll() throws SQLException { return repo.findAll(); }

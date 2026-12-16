@@ -88,6 +88,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /api/v1/auth/logout:
+    post:
+      operationId: logoutCurrentIdentity
+      summary: Cut off the caller's previously issued access tokens
+      description: Requires a validated bearer token; stores a per-subject issued-at cutoff, after which tokens at or before that cutoff are rejected.
+      security:
+        - BearerAccessToken: []
+      responses:
+        "204":
+          description: The caller's token cutoff was recorded.
+        "401":
+          description: Authentication is missing or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /api/v1/incidents:
     get:
       operationId: listIncidents

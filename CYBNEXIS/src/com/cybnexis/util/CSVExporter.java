@@ -29,8 +29,8 @@ public class CSVExporter {
             for (Alert a : alerts) {
                 pw.printf("%d,%s,%s,%s,%s,%s%n",
                     a.getId(),
-                    csv(a.getSourceIp()),
-                    csv(a.getTitle()),
+                    csvCell(a.getSourceIp()),
+                    csvCell(a.getTitle()),
                     a.getSeverity(),
                     a.getStatus(),
                     DateUtil.format(a.getCreatedAt()));
@@ -45,12 +45,12 @@ public class CSVExporter {
             for (Incident i : incidents) {
                 pw.printf("%d,%s,%s,%s,%s,%s,%s%n",
                     i.getId(),
-                    csv(i.getTitle()),
+                    csvCell(i.getTitle()),
                     i.getSeverity(),
                     i.getStatus(),
                     DateUtil.format(i.getCreatedAt()),
                     DateUtil.format(i.getUpdatedAt()),
-                    csv(i.getResolutionNotes()));
+                    csvCell(i.getResolutionNotes()));
             }
         }
     }
@@ -62,16 +62,16 @@ public class CSVExporter {
             for (AuditLog l : logs) {
                 pw.printf("%s,%s,%s,%s,%s,%s%n",
                     DateUtil.format(l.getTimestamp()),
-                    csv(l.getUsername()),
-                    csv(l.getAction()),
-                    csv(l.getTargetType()),
-                    csv(l.getTargetId()),
-                    csv(l.getDetail()));
+                    csvCell(l.getUsername()),
+                    csvCell(l.getAction()),
+                    csvCell(l.getTargetType()),
+                    csvCell(l.getTargetId()),
+                    csvCell(l.getDetail()));
             }
         }
     }
 
-    private static String csv(String s) {
+    public static String csvCell(String s) {
         if (s == null) return "";
         String safe = neutralizeSpreadsheetFormula(s);
         if (safe.contains(",") || safe.contains("\"")

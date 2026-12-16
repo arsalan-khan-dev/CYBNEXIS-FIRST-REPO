@@ -238,6 +238,36 @@ class ExistingServiceIntegrationTests {
     }
 
     @Test
+    void closedAlertCannotBeReopenedByLinkingItToAnIncident() throws Exception {
+        long alertId = alertRepository.create(
+                "198.51.100.21", "Closed alert", null, "HIGH", "CLOSED");
+        jdbcTemplate.update(
+                "INSERT INTO central_incidents "
+                        + "(title,severity,status) VALUES ('Closed alert link','HIGH','OPEN')");
+        long incidentId = jdbcTemplate.queryForObject(
+                "SELECT id FROM central_incidents WHERE title='Closed alert link'",
+                Long.class);
+
+        mockMvc.perform(post("/api/v1/incidents/" + incidentId + "/alerts")
+                        .with(SecurityMockMvcRequestPostProcessors.user("analyst")
+                                .roles("SECURITY_ANALYST"))
+                        .contentType("application/json")
+                        .content("{\"alertId\":" + alertId + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("INVALID_STATE"));
+
+        org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
+                        "SELECT status FROM central_alerts WHERE id=?",
+                        String.class, alertId))
+                .isEqualTo("CLOSED");
+        org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM central_incident_alert_links "
+                                + "WHERE incident_id=? AND alert_id=?",
+                        Integer.class, incidentId, alertId))
+                .isZero();
+    }
+
+    @Test
     void incidentAlertAssociationRollsBackWhenAlertUpdateFails() throws Exception {
         long alertId = alertRepository.create(
                 "198.51.100.23", "Rollback check", null, "HIGH", "NEW");

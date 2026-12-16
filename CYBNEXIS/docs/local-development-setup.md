@@ -206,20 +206,34 @@ hardcoded password or authentication bypass.
 
 ## 6. Local authentication configuration
 
-For a real test identity provider, set:
+The desktop Central sign-in action uses a public OIDC client with Authorization
+Code + PKCE S256 and a dynamic loopback callback. The checked-in desktop
+configuration leaves both Central API access and desktop OIDC disabled; the
+sign-in action remains unavailable until approved runtime settings are
+provided. Do not put client secrets, passwords, or tokens in this file or in
+the repository. Configure the desktop using these environment-variable names:
 
 ```powershell
-$env:CYBNEXIS_OIDC_ENABLED="true"
-$env:CYBNEXIS_OIDC_ISSUER_URI="https://<issuer>"
-$env:CYBNEXIS_OIDC_JWK_SET_URI="https://<issuer>/certs"
-$env:CYBNEXIS_OIDC_AUDIENCE="cybnexis-central-service"
-$env:CYBNEXIS_OIDC_ROLE_CLAIM="groups"
+$env:CYBNEXIS_CENTRAL_ENABLED="true"
+$env:CYBNEXIS_CENTRAL_API_URL="https://<approved-central-api>"
+$env:CYBNEXIS_OIDC_DESKTOP_ENABLED="true"
+$env:CYBNEXIS_OIDC_ISSUER="https://<approved-issuer>"
+$env:CYBNEXIS_OIDC_AUTHORIZATION_ENDPOINT="https://<approved-issuer>/<authorization-endpoint>"
+$env:CYBNEXIS_OIDC_TOKEN_ENDPOINT="https://<approved-issuer>/<token-endpoint>"
+$env:CYBNEXIS_OIDC_JWK_SET_URI="https://<approved-issuer>/<jwks-endpoint>"
+$env:CYBNEXIS_OIDC_CLIENT_ID="<public-desktop-client-id>"
+$env:CYBNEXIS_OIDC_AUDIENCE="<central-api-audience>"
 ```
 
-The repository includes provider-independent PKCE client code, but no real
-identity provider is configured and the Swing UI does not currently invoke
-the authorization flow. Test-only JWT behavior is covered by automated tests;
-it is not a substitute for provider-backed login.
+Optional desktop settings are `CYBNEXIS_OIDC_REVOCATION_ENDPOINT`,
+`CYBNEXIS_OIDC_SCOPES`, `CYBNEXIS_OIDC_ROLE_CLAIM`, and
+`CYBNEXIS_OIDC_CALLBACK_TIMEOUT_MS`. The authorization, token, JWK, revocation,
+and issuer URLs must use HTTPS. Discovery metadata must exactly match the
+configured issuer and endpoints. The desktop validates state, nonce, PKCE,
+issuer, audience, expiry, and the ID-token signature before it verifies
+`/api/v1/me`; central records are only loaded after that check. No real
+identity provider or desktop provider-backed readback is configured or
+qualified in this workspace.
 
 ## 7. Start the existing Swing desktop application
 
@@ -249,11 +263,9 @@ ant test
 ant jar
 ```
 
-Ant was not available on `PATH` during local validation, so the manual JDK
-commands above were used.
-
-The Swing desktop application does not currently call central-service APIs.
-It uses direct legacy JDBC. Central database credentials must not be copied
+In CENTRAL mode the Swing desktop uses the central REST API; it does not
+connect directly to the Central database. Its legacy JDBC components are not
+used by the central-only launcher. Never copy Central database credentials
 into desktop configuration.
 
 ## 8. IPFIX collector local configuration
