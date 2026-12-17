@@ -71,13 +71,17 @@ public final class ReportsPanel extends JPanel {
                 "RESOLVED", "DISMISSED", "OPEN", "CLOSED")) {
             statusFilter.addItem(status);
         }
+        UITheme.styleComboBox(severityFilter);
+        UITheme.styleComboBox(statusFilter);
+        UITheme.styleTextField(fromDate);
+        UITheme.styleTextField(toDate);
     }
 
     private JPanel buildHeader() {
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(UITheme.BG_PRIMARY);
         JLabel title = UITheme.iconLabel("Central Reports", UITheme.FONT_TITLE,
-                UITheme.TEXT_PRIMARY, UIIcons.Name.FILE);
+                UITheme.TEXT_PRIMARY, UIIcons.Name.REPORT);
         JLabel subtitle = UITheme.label(
                 "Fetch authenticated Central records and export service-backed reports.",
                 UITheme.FONT_SMALL, UITheme.TEXT_MUTED);
@@ -151,7 +155,13 @@ public final class ReportsPanel extends JPanel {
         right.setBackground(UITheme.BG_PRIMARY);
         right.add(statusLabel, BorderLayout.NORTH);
         right.add(output, BorderLayout.CENTER);
-        content.add(actions, BorderLayout.WEST);
+        JScrollPane actionScroll = new JScrollPane(actions,
+                JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        actionScroll.setPreferredSize(new Dimension(320, 0));
+        actionScroll.setBorder(BorderFactory.createEmptyBorder());
+        actionScroll.getViewport().setBackground(UITheme.BG_PRIMARY);
+        content.add(actionScroll, BorderLayout.WEST);
         content.add(right, BorderLayout.CENTER);
         return content;
     }

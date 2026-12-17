@@ -55,6 +55,7 @@ public class ForensicsPanel extends JPanel {
     private final String[] localColumns = {"ID","Incident","Title","SHA-256 Hash","Collected At","Collected By","File Path"};
     private final String[] centralColumns = {"Event ID","Correlation","Event Type","SHA-256 Hash","Observed At","Collector","Evidence File"};
     private JTextField incidentIdField;
+    private JTextField searchField;
 
     private final DefaultTableModel createTableModel() {
         return new DefaultTableModel(centralMode ? centralColumns : localColumns, 0) {
@@ -90,6 +91,11 @@ public class ForensicsPanel extends JPanel {
         setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG));
 
         table = new CyberTable(model);
+        table.setEmptyMessage(centralMode
+                ? "Sign in to Central to load event evidence."
+                : "Load evidence for an incident to begin.");
+        searchField = UITheme.searchField("Search investigation evidence");
+        table.attachQuickFilter(searchField);
         table.getColumnModel().getColumn(0).setPreferredWidth(50);
         table.getColumnModel().getColumn(3).setPreferredWidth(200);
         table.getColumnModel().getColumn(6).setPreferredWidth(250);
@@ -117,6 +123,7 @@ public class ForensicsPanel extends JPanel {
         // Incident filter
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
+        right.add(searchField);
         if (centralMode) {
             JButton loadBtn = UITheme.ghostButton("Load Central Events", UIIcons.Name.REFRESH);
             loadBtn.addActionListener(e -> loadEvidence());
@@ -207,6 +214,7 @@ public class ForensicsPanel extends JPanel {
         try { incId = Long.parseLong(idStr); }
         catch (NumberFormatException ex) { JOptionPane.showMessageDialog(this, "Invalid incident ID."); return; }
 
+        table.setEmptyMessage("Loading evidence records...");
         new SwingWorker<List<Evidence>, Void>() {
             @Override protected List<Evidence> doInBackground() throws Exception {
                 return evidenceService.getForIncident(incId);
@@ -214,7 +222,9 @@ public class ForensicsPanel extends JPanel {
             @Override protected void done() {
                 try {
                     model.setRowCount(0);
-                    for (Evidence e : get()) {
+                    List<Evidence> records = get();
+                    table.setEmptyMessage("No evidence records were returned.");
+                    for (Evidence e : records) {
                         model.addRow(new Object[]{
                             e.getId(), e.getIncidentId(), e.getTitle(),
                             e.getSha256Hash() != null ? e.getSha256Hash().substring(0, 16) + "…" : "—",
@@ -223,13 +233,18 @@ public class ForensicsPanel extends JPanel {
                             e.getFilePath() != null ? e.getFilePath() : "—"
                         });
                     }
-                } catch (Exception ex) { showServiceError(); }
+                } catch (Exception ex) {
+                    table.setEmptyMessage(
+                            "Evidence records are unavailable. Check the connection and retry.");
+                    showServiceError();
+                }
             }
         }.execute();
     }
 
     private void loadCentralEvents() {
         long generation = ++centralLoadGeneration;
+        table.setEmptyMessage("Loading Central event evidence...");
         new SwingWorker<List<CentralEventDto>, Void>() {
             @Override protected List<CentralEventDto> doInBackground() throws Exception {
                 backendModeRouter.requireCentralOperation();
@@ -252,7 +267,9 @@ public class ForensicsPanel extends JPanel {
                 try {
                     centralEventsById.clear();
                     model.setRowCount(0);
-                    for (CentralEventDto event : get()) {
+                    List<CentralEventDto> events = get();
+                    table.setEmptyMessage("No Central event records were returned.");
+                    for (CentralEventDto event : events) {
                         centralEventsById.put(event.id(), event);
                         model.addRow(new Object[]{
                                 event.id(),
@@ -267,6 +284,8 @@ public class ForensicsPanel extends JPanel {
                     timelineArea.setText("Loaded " + centralEventsById.size()
                             + " Central event record(s). Select an event to export a local evidence snapshot.");
                 } catch (Exception ex) {
+                    table.setEmptyMessage(
+                            "Central evidence is unavailable. Check the connection and retry.");
                     showCentralOperationError(ex, "Central event records could not be loaded.");
                 }
             }
@@ -283,6 +302,7 @@ public class ForensicsPanel extends JPanel {
         centralEventsById.clear();
         model.setRowCount(0);
         table.clearSelection();
+        table.setEmptyMessage("Sign in to Central to load event evidence.");
         timelineArea.setText("Sign in to Central to load event records.");
     }
 
@@ -533,7 +553,8 @@ public class ForensicsPanel extends JPanel {
     private void verifySelected() {
         int row = table.getSelectedRow();
         if (row < 0) { JOptionPane.showMessageDialog(this, "Select an evidence record first."); return; }
-        long id = (long) model.getValueAt(row, 0);
+        int modelRow = table.convertRowIndexToModel(row);
+        long id = ((Number) model.getValueAt(modelRow, 0)).longValue();
 
         new SwingWorker<EvidenceVerification, Void>() {
             @Override protected EvidenceVerification doInBackground() throws Exception {

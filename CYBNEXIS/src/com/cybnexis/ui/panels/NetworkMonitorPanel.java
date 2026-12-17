@@ -42,6 +42,7 @@ public class NetworkMonitorPanel extends JPanel {
     private final List<CentralEventDto> centralRows = new ArrayList<>();
     private JLabel countLabel;
     private JButton refreshButton;
+    private JTextField searchField;
     private long loadGeneration;
     private static final int MAX_ROWS = 300;
 
@@ -65,6 +66,12 @@ public class NetworkMonitorPanel extends JPanel {
         setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG));
 
         table = new CyberTable(model);
+        table.setEmptyMessage(backendModeRouter != null
+                && backendModeRouter.isCentralRequested()
+                ? "Sign in to Central to load event records."
+                : "No event records are available.");
+        searchField = UITheme.searchField("Search network events");
+        table.attachQuickFilter(searchField);
         table.getColumnModel().getColumn(0).setPreferredWidth(120);
         table.getColumnModel().getColumn(1).setPreferredWidth(110);
         table.getColumnModel().getColumn(3).setPreferredWidth(110);
@@ -72,7 +79,7 @@ public class NetworkMonitorPanel extends JPanel {
         detailsArea.setEditable(false);
         detailsArea.setLineWrap(true);
         detailsArea.setWrapStyleWord(true);
-        detailsArea.setFont(UITheme.FONT_BODY);
+        detailsArea.setFont(UITheme.FONT_MONO);
         detailsArea.setForeground(UITheme.TEXT_PRIMARY);
         detailsArea.setBackground(UITheme.BG_SECONDARY);
         detailsArea.setBorder(new EmptyBorder(UITheme.PAD_MD, UITheme.PAD_MD,
@@ -124,7 +131,10 @@ public class NetworkMonitorPanel extends JPanel {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
-        right.add(countLabel); right.add(refreshButton); right.add(clearBtn);
+        right.add(searchField);
+        right.add(countLabel);
+        right.add(refreshButton);
+        right.add(clearBtn);
 
         p.add(left, BorderLayout.WEST);
         p.add(right, BorderLayout.EAST);
@@ -133,6 +143,8 @@ public class NetworkMonitorPanel extends JPanel {
 
     private void loadRecent() {
         long generation = ++loadGeneration;
+        if (refreshButton != null) refreshButton.setEnabled(false);
+        table.setEmptyMessage("Loading event records...");
         new SwingWorker<EventRows, Void>() {
             @Override protected EventRows doInBackground() throws Exception {
                 if (useCentral()) {
@@ -168,6 +180,7 @@ public class NetworkMonitorPanel extends JPanel {
                 try {
                     EventRows rows = get();
                     model.setRowCount(0);
+                    table.setEmptyMessage("No event records were returned.");
                     centralRows.clear();
                     detailsArea.setText("Select an event to inspect its stored details.");
                     for (int i = rows.events().size() - 1; i >= 0; i--) {
@@ -178,6 +191,12 @@ public class NetworkMonitorPanel extends JPanel {
                     countLabel.setText("Events: " + model.getRowCount());
                 } catch (Exception ex) {
                     showCentralError(ex);
+                } finally {
+                    if (refreshButton != null) {
+                        refreshButton.setEnabled(backendModeRouter == null
+                                || backendModeRouter.isLegacy()
+                                || backendModeRouter.isCentralOperational());
+                    }
                 }
             }
         }.execute();
@@ -195,6 +214,7 @@ public class NetworkMonitorPanel extends JPanel {
     public void clearCentralData() {
         clearView();
         detailsArea.setText("Sign in to Central to load event records.");
+        table.setEmptyMessage("Sign in to Central to load event records.");
         if (refreshButton != null && backendModeRouter != null
                 && backendModeRouter.isCentralRequested()) {
             refreshButton.setEnabled(false);
@@ -204,6 +224,7 @@ public class NetworkMonitorPanel extends JPanel {
     private void clearView() {
         loadGeneration++;
         model.setRowCount(0);
+        table.setEmptyMessage("Event view cleared.");
         centralRows.clear();
         table.clearSelection();
         detailsArea.setText("Select an event to inspect its stored details.");
@@ -399,6 +420,7 @@ public class NetworkMonitorPanel extends JPanel {
     }
 
     private void showCentralError(Throwable throwable) {
+        table.setEmptyMessage("Event records are unavailable. Check the connection and retry.");
         if (throwable instanceof com.cybnexis.integration.CentralApiException
                 centralException) {
             var error =

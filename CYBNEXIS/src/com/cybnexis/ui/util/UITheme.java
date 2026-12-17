@@ -12,14 +12,14 @@ import java.awt.*;
 public class UITheme {
 
     // ── Palette ───────────────────────────────────────────────
-    public static final Color BG_PRIMARY     = new Color(0x0B, 0x10, 0x18);
-    public static final Color BG_SECONDARY   = new Color(0x12, 0x19, 0x26);
-    public static final Color BG_CARD        = new Color(0x18, 0x22, 0x32);
-    public static final Color BG_HOVER       = new Color(0x20, 0x2D, 0x40);
-    public static final Color BG_SIDEBAR     = new Color(0x08, 0x0D, 0x14);
+    public static final Color BG_PRIMARY     = new Color(0x0B, 0x11, 0x19);
+    public static final Color BG_SECONDARY   = new Color(0x11, 0x19, 0x25);
+    public static final Color BG_CARD        = new Color(0x16, 0x20, 0x2E);
+    public static final Color BG_HOVER       = new Color(0x20, 0x2C, 0x3B);
+    public static final Color BG_SIDEBAR     = new Color(0x09, 0x0F, 0x17);
 
-    public static final Color BORDER_COLOR   = new Color(0x27, 0x35, 0x49);
-    public static final Color BORDER_LIGHT   = new Color(0x38, 0x49, 0x60);
+    public static final Color BORDER_COLOR   = new Color(0x26, 0x34, 0x46);
+    public static final Color BORDER_LIGHT   = new Color(0x3A, 0x4B, 0x60);
 
     public static final Color ACCENT_CYAN    = new Color(0x35, 0xC5, 0xD8);
     public static final Color ACCENT_BLUE    = new Color(0x33, 0x7A, 0xFF);
@@ -27,7 +27,7 @@ public class UITheme {
 
     public static final Color TEXT_PRIMARY   = new Color(0xE8, 0xEE, 0xF8);
     public static final Color TEXT_SECONDARY = new Color(0x8A, 0x9B, 0xBF);
-    public static final Color TEXT_MUTED     = new Color(0x4A, 0x5A, 0x7A);
+    public static final Color TEXT_MUTED     = new Color(0x78, 0x88, 0x9E);
 
     // Severity colours
     public static final Color SEV_CRITICAL   = new Color(0xEF, 0x44, 0x44);
@@ -58,8 +58,8 @@ public class UITheme {
     public static final int PAD_MD  = 14;
     public static final int PAD_LG  = 22;
     public static final int PAD_XL  = 36;
-    public static final int RADIUS  = 10;
-    public static final int SIDEBAR_W = 248;
+    public static final int RADIUS  = 8;
+    public static final int SIDEBAR_W = 232;
 
     // ── Borders ───────────────────────────────────────────────
     public static Border cardBorder()  { return new RoundedBorder(BORDER_COLOR, RADIUS); }
@@ -94,13 +94,22 @@ public class UITheme {
         UIManager.put("TextArea.caretForeground",   ACCENT_CYAN);
         UIManager.put("ComboBox.background",        BG_CARD);
         UIManager.put("ComboBox.foreground",        TEXT_PRIMARY);
+        UIManager.put("ComboBox.font",              FONT_BODY);
+        UIManager.put("ComboBox.selectionBackground", BG_HOVER);
+        UIManager.put("ComboBox.selectionForeground", TEXT_PRIMARY);
         UIManager.put("Label.foreground",           TEXT_PRIMARY);
         UIManager.put("Button.background",          BG_CARD);
         UIManager.put("Button.foreground",          TEXT_PRIMARY);
+        UIManager.put("Button.font",                 FONT_BODY);
+        UIManager.put("Button.focus",                BORDER_LIGHT);
+        UIManager.put("Button.disabledText",        TEXT_MUTED);
         UIManager.put("ToolTip.background",         BG_CARD);
         UIManager.put("ToolTip.foreground",         TEXT_PRIMARY);
         UIManager.put("Dialog.background",          BG_CARD);
+        UIManager.put("Dialog.font",                 FONT_BODY);
+        UIManager.put("OptionPane.font",             FONT_BODY);
         UIManager.put("OptionPane.messageForeground", TEXT_PRIMARY);
+        UIManager.put("OptionPane.buttonFont",       FONT_BODY);
         UIManager.put("TabbedPane.background",      BG_SECONDARY);
         UIManager.put("TabbedPane.foreground",      TEXT_PRIMARY);
         UIManager.put("TabbedPane.selected",        BG_CARD);
@@ -150,8 +159,9 @@ public class UITheme {
         btn.setBackground(ACCENT_BLUE);
         btn.setForeground(Color.WHITE);
         btn.setFont(FONT_SUBHEADING);
-        btn.setFocusPainted(false);
+        btn.setFocusPainted(true);
         btn.setBorderPainted(false);
+        btn.setOpaque(true);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         btn.setBorder(new EmptyBorder(10, 18, 10, 18));
         return btn;
@@ -176,10 +186,12 @@ public class UITheme {
         btn.setBackground(BG_CARD);
         btn.setForeground(TEXT_SECONDARY);
         btn.setFont(FONT_BODY);
-        btn.setFocusPainted(false);
+        btn.setFocusPainted(true);
         btn.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(BORDER_COLOR),
             new EmptyBorder(8, 14, 8, 14)));
+        btn.setContentAreaFilled(true);
+        btn.setOpaque(true);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         return btn;
     }
@@ -192,6 +204,31 @@ public class UITheme {
         button.setIcon(UIIcons.of(icon, color, 16));
         button.setIconTextGap(8);
         return button;
+    }
+
+    public static void styleTextField(JTextField field) {
+        field.setBackground(BG_CARD);
+        field.setForeground(TEXT_PRIMARY);
+        field.setCaretColor(ACCENT_CYAN);
+        field.setFont(FONT_BODY);
+        field.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER_COLOR),
+                new EmptyBorder(8, 10, 8, 10)));
+    }
+
+    public static void styleComboBox(JComboBox<?> comboBox) {
+        comboBox.setBackground(BG_CARD);
+        comboBox.setForeground(TEXT_PRIMARY);
+        comboBox.setFont(FONT_BODY);
+        comboBox.setFocusable(true);
+    }
+
+    public static JTextField searchField(String accessibleName) {
+        JTextField field = new JTextField(16);
+        styleTextField(field);
+        field.getAccessibleContext().setAccessibleName(accessibleName);
+        field.setToolTipText("Filters visible rows as you type.");
+        return field;
     }
 
     public static Color severityColor(String sev) {

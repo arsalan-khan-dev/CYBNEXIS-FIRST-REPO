@@ -173,7 +173,7 @@ public class DashboardPanel extends JPanel {
     }
 
     private JPanel buildMetricRow() {
-        JPanel p = new JPanel(new GridLayout(1, 4, UITheme.PAD_MD, 0));
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, UITheme.PAD_MD, 0));
         p.setBackground(UITheme.BG_PRIMARY);
 
         String initialValue = centralModeRequested ? "N/A" : "0";
@@ -342,7 +342,14 @@ public class DashboardPanel extends JPanel {
                             + " &nbsp;·&nbsp; " + com.cybnexis.util.DateUtil.format(top.getCreatedAt())
                             + "</font></html>");
                     }
-                } catch (Exception ex) { System.err.println("[Dashboard] Metrics refresh failed."); }
+                } catch (Exception ex) {
+                    cardEvents.setValue("N/A");
+                    cardAlerts.setValue("N/A");
+                    cardCritical.setValue("N/A");
+                    cardIncidents.setValue("N/A");
+                    topAlertLabel.setText("Dashboard metrics are unavailable. Check service connectivity.");
+                    topAlertLabel.setForeground(UITheme.SEV_MEDIUM);
+                }
             }
         }.execute();
     }
@@ -436,8 +443,14 @@ public class DashboardPanel extends JPanel {
                             ? com.cybnexis.integration.DesktopApiErrorMapper
                                     .map(apiException).safeMessage()
                             : "Central dashboard data could not be loaded.";
+                    cardEvents.setValue("N/A");
+                    cardAlerts.setValue("N/A");
+                    cardCritical.setValue("N/A");
+                    cardIncidents.setValue("N/A");
                     topAlertLabel.setText(message);
                     topAlertLabel.setForeground(UITheme.SEV_MEDIUM);
+                    engineStatusLabel.setText("CENTRAL | DATA UNAVAILABLE");
+                    engineStatusLabel.setForeground(UITheme.SEV_MEDIUM);
                 }
             }
         }.execute();

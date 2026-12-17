@@ -30,6 +30,7 @@ public class BlocklistPanel extends JPanel {
 
     private final CyberTable table;
     private JLabel stackSizeLabel;
+    private JTextField searchField;
 
     public BlocklistPanel(BlocklistService blocklistService) {
         this.blocklistService = blocklistService;
@@ -38,6 +39,9 @@ public class BlocklistPanel extends JPanel {
         setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG));
 
         table = new CyberTable(model);
+        table.setEmptyMessage("No blocklist history is available.");
+        searchField = UITheme.searchField("Search blocklist history");
+        table.attachQuickFilter(searchField);
         table.getColumnModel().getColumn(0).setPreferredWidth(120);
         table.getColumnModel().getColumn(1).setPreferredWidth(300);
 
@@ -65,7 +69,9 @@ public class BlocklistPanel extends JPanel {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
-        right.add(stackSizeLabel); right.add(refresh);
+        right.add(searchField);
+        right.add(stackSizeLabel);
+        right.add(refresh);
 
         p.add(left, BorderLayout.WEST);
         p.add(right, BorderLayout.EAST);
@@ -92,6 +98,7 @@ public class BlocklistPanel extends JPanel {
     }
 
     private void loadData() {
+        table.setEmptyMessage("Loading blocklist history...");
         new SwingWorker<List<BlocklistEntry>, Void>() {
             @Override protected List<BlocklistEntry> doInBackground() throws Exception {
                 return blocklistService.getFullHistory();
@@ -99,7 +106,9 @@ public class BlocklistPanel extends JPanel {
             @Override protected void done() {
                 try {
                     model.setRowCount(0);
-                    for (BlocklistEntry e : get()) {
+                    List<BlocklistEntry> entries = get();
+                    table.setEmptyMessage("No blocklist history was returned.");
+                    for (BlocklistEntry e : entries) {
                         model.addRow(new Object[]{
                             e.getIpAddress(),
                             e.getReason() != null ? e.getReason() : "—",
@@ -109,7 +118,11 @@ public class BlocklistPanel extends JPanel {
                         });
                     }
                     stackSizeLabel.setText("Undo stack: " + blocklistService.undoStackSize() + " actions");
-                } catch (Exception ex) { System.err.println("[Blocklist] History could not be loaded."); }
+                } catch (Exception ex) {
+                    table.setEmptyMessage(
+                            "Blocklist history is unavailable. Check the connection and retry.");
+                    showOperationError(ex);
+                }
             }
         }.execute();
     }
@@ -143,7 +156,8 @@ public class BlocklistPanel extends JPanel {
     private void unblockIP() {
         int row = table.getSelectedRow();
         if (row < 0) { JOptionPane.showMessageDialog(this, "Select an entry first."); return; }
-        String ip = (String) model.getValueAt(row, 0);
+        int modelRow = table.convertRowIndexToModel(row);
+        String ip = (String) model.getValueAt(modelRow, 0);
 
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() throws Exception {

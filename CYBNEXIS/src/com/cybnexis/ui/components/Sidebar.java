@@ -7,8 +7,6 @@ import com.cybnexis.ui.util.UIIcons;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -50,8 +48,8 @@ public class Sidebar extends JPanel {
         new NavEntry(UIIcons.Name.INCIDENT, NAV_INCIDENTS),
         new NavEntry(UIIcons.Name.FILE, NAV_FORENSICS),
         new NavEntry(UIIcons.Name.GRAPH, NAV_GRAPH),
-        new NavEntry(UIIcons.Name.SETTINGS, NAV_AUDIT),
-        new NavEntry(UIIcons.Name.FILE, NAV_REPORTS)
+        new NavEntry(UIIcons.Name.AUDIT, NAV_AUDIT),
+        new NavEntry(UIIcons.Name.REPORT, NAV_REPORTS)
     };
 
     private record NavEntry(UIIcons.Name icon, String label) {}
@@ -82,21 +80,26 @@ public class Sidebar extends JPanel {
     }
 
     private JPanel buildTop() {
-        JPanel p = new JPanel(new GridLayout(2, 1));
+        JPanel p = new JPanel(new GridLayout(0, 1, 0, 6));
         p.setBackground(UITheme.BG_SIDEBAR);
-        p.setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_MD, UITheme.PAD_LG, UITheme.PAD_MD));
+        p.setBorder(new EmptyBorder(24, UITheme.PAD_MD, 20, UITheme.PAD_MD));
 
         JLabel brand = new JLabel("CYBNEXIS");
-        brand.setIcon(UIIcons.of(UIIcons.Name.SHIELD, UITheme.ACCENT_CYAN, 24));
+        brand.setIcon(UIIcons.of(UIIcons.Name.SHIELD, UITheme.ACCENT_CYAN, 22));
         brand.setIconTextGap(10);
-        brand.setFont(new Font("Segoe UI", Font.BOLD, 19));
-        brand.setForeground(UITheme.ACCENT_CYAN);
+        brand.setFont(new Font("Segoe UI", Font.BOLD, 20));
+        brand.setForeground(UITheme.TEXT_PRIMARY);
+
+        JLabel product = new JLabel("SECURITY OPERATIONS");
+        product.setFont(UITheme.FONT_BADGE);
+        product.setForeground(UITheme.ACCENT_CYAN);
 
         JLabel user = new JLabel(getUserLabel());
         user.setFont(UITheme.FONT_SMALL);
         user.setForeground(UITheme.TEXT_MUTED);
 
         p.add(brand);
+        p.add(product);
         p.add(user);
         return p;
     }
@@ -107,6 +110,11 @@ public class Sidebar extends JPanel {
         p.setBackground(UITheme.BG_SIDEBAR);
         p.setBorder(new EmptyBorder(UITheme.PAD_SM, 0, 0, 0));
 
+        JLabel section = UITheme.label("WORKSPACE", UITheme.FONT_BADGE, UITheme.TEXT_MUTED);
+        section.setBorder(new EmptyBorder(0, UITheme.PAD_MD, UITheme.PAD_SM, UITheme.PAD_MD));
+        section.setAlignmentX(Component.LEFT_ALIGNMENT);
+        p.add(section);
+
         boolean isAdmin = AppSession.getInstance().isAdmin();
 
         NavEntry[] visibleItems = centralOnly ? CENTRAL_ITEMS : ALL_ITEMS;
@@ -116,11 +124,7 @@ public class Sidebar extends JPanel {
             if (!centralOnly && adminOnly && !isAdmin) continue;
 
             NavItem nav = new NavItem(item.icon(), label);
-            nav.addMouseListener(new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
-                    selectItem(label);
-                }
-            });
+            nav.addActionListener(event -> selectItem(label));
             items.add(nav);
             p.add(nav);
         }
@@ -133,9 +137,10 @@ public class Sidebar extends JPanel {
         p.setBackground(UITheme.BG_SIDEBAR);
         p.setBorder(new EmptyBorder(UITheme.PAD_SM, UITheme.PAD_MD, UITheme.PAD_MD, UITheme.PAD_MD));
 
-        JLabel version = new JLabel("v1.0  |  Educational Prototype");
+        JLabel version = new JLabel("<html><b>CENTRAL WORKSPACE</b><br>Service-backed records</html>");
         version.setFont(UITheme.FONT_SMALL);
         version.setForeground(UITheme.TEXT_MUTED);
+        version.setBorder(new EmptyBorder(0, 0, UITheme.PAD_SM, 0));
         p.add(version, BorderLayout.SOUTH);
         return p;
     }
@@ -149,7 +154,7 @@ public class Sidebar extends JPanel {
 
     private void selectItem(String label) {
         selected = label;
-        for (NavItem item : items) item.setSelected(item.label.equals(label));
+        for (NavItem item : items) item.setActive(item.label.equals(label));
         if (onSelect != null) onSelect.accept(label);
         repaint();
     }
@@ -159,57 +164,44 @@ public class Sidebar extends JPanel {
     public void select(String label) { selectItem(label); }
 
     // ── NavItem ───────────────────────────────────────────────
-    private static class NavItem extends JPanel {
+    private static class NavItem extends JButton {
         final String label;
         private boolean isSelected = false;
-        private final JLabel iconLabel;
         private final UIIcons.Name iconName;
 
         NavItem(UIIcons.Name icon, String label) {
             this.label = label;
             this.iconName = icon;
-            setLayout(new BorderLayout(12, 0));
+            setText(label);
+            setHorizontalAlignment(SwingConstants.LEFT);
+            setIconTextGap(12);
+            setIcon(UIIcons.of(icon, UITheme.TEXT_MUTED, 18));
             setBackground(UITheme.BG_SIDEBAR);
+            setForeground(UITheme.TEXT_SECONDARY);
+            setFont(UITheme.FONT_BODY);
             setBorder(new EmptyBorder(0, 16, 0, 14));
-            setMaximumSize(new Dimension(UITheme.SIDEBAR_W, 50));
-            setPreferredSize(new Dimension(UITheme.SIDEBAR_W, 50));
+            setMaximumSize(new Dimension(UITheme.SIDEBAR_W, 46));
+            setPreferredSize(new Dimension(UITheme.SIDEBAR_W, 46));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-            iconLabel = new JLabel(UIIcons.of(icon, UITheme.TEXT_MUTED, 19));
-
-            JLabel textLbl = new JLabel(label);
-            textLbl.setFont(UITheme.FONT_BODY);
-            textLbl.setForeground(UITheme.TEXT_SECONDARY);
-
-            add(iconLabel, BorderLayout.WEST);
-            add(textLbl, BorderLayout.CENTER);
-
-            addMouseListener(new MouseAdapter() {
-                @Override public void mouseEntered(MouseEvent e) {
-                    if (!isSelected) setBackground(UITheme.BG_HOVER);
-                }
-                @Override public void mouseExited(MouseEvent e) {
-                    if (!isSelected) setBackground(UITheme.BG_SIDEBAR);
-                }
-            });
+            setFocusPainted(true);
+            setContentAreaFilled(true);
+            setOpaque(true);
+            setToolTipText("Open " + label);
+            getAccessibleContext().setAccessibleName(label + " navigation");
         }
 
-        void setSelected(boolean selected) {
+        void setActive(boolean selected) {
             this.isSelected = selected;
             setBackground(selected ? UITheme.BG_SECONDARY : UITheme.BG_SIDEBAR);
+            setForeground(selected ? UITheme.TEXT_PRIMARY : UITheme.TEXT_SECONDARY);
             setBorder(selected
                 ? BorderFactory.createCompoundBorder(
                     BorderFactory.createMatteBorder(0, 3, 0, 0, UITheme.ACCENT_CYAN),
                     new EmptyBorder(0, 13, 0, 14))
                 : new EmptyBorder(0, 16, 0, 14));
-            iconLabel.setIcon(UIIcons.of(iconName,
-                selected ? UITheme.ACCENT_CYAN : UITheme.TEXT_MUTED, 19));
-            // Update child label colors
-            for (Component c : getComponents()) {
-                if (c instanceof JLabel) {
-                    ((JLabel) c).setForeground(selected ? UITheme.ACCENT_CYAN : UITheme.TEXT_SECONDARY);
-                }
-            }
+            setIcon(UIIcons.of(iconName,
+                selected ? UITheme.ACCENT_CYAN : UITheme.TEXT_MUTED, 18));
+            setFocusPainted(true);
         }
     }
 }

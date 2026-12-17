@@ -34,25 +34,29 @@ public class LoginDialog extends JDialog {
     private void buildUI() {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(UITheme.BG_PRIMARY);
-        root.setBorder(new EmptyBorder(UITheme.PAD_XL, UITheme.PAD_XL, UITheme.PAD_XL, UITheme.PAD_XL));
+        root.setBorder(new EmptyBorder(30, 34, 30, 34));
 
-        JPanel header = new JPanel(new GridLayout(3, 1, 0, 4));
+        JPanel header = new JPanel(new GridLayout(0, 1, 0, 5));
         header.setBackground(UITheme.BG_PRIMARY);
-        header.setBorder(new EmptyBorder(0, 0, UITheme.PAD_LG, 0));
+        header.setBorder(new EmptyBorder(0, 0, UITheme.PAD_LG + 4, 0));
         JLabel logo = new JLabel("CYBNEXIS", SwingConstants.CENTER);
         logo.setIcon(UIIcons.of(UIIcons.Name.SHIELD, UITheme.ACCENT_CYAN, 30));
         logo.setIconTextGap(12);
         logo.setFont(new Font("Segoe UI", Font.BOLD, 30));
         logo.setForeground(UITheme.ACCENT_CYAN);
-        JLabel sub = new JLabel("Advanced Security Monitoring System", SwingConstants.CENTER);
+        JLabel sub = new JLabel("NETWORK DETECTION & RESPONSE", SwingConstants.CENTER);
         sub.setFont(UITheme.FONT_SMALL);
         sub.setForeground(UITheme.TEXT_SECONDARY);
         JLabel title = new JLabel("Sign In", SwingConstants.CENTER);
         title.setFont(UITheme.FONT_HEADING);
         title.setForeground(UITheme.TEXT_PRIMARY);
+        JLabel context = new JLabel("Use your authorized CYBNEXIS account", SwingConstants.CENTER);
+        context.setFont(UITheme.FONT_SMALL);
+        context.setForeground(UITheme.TEXT_MUTED);
         header.add(logo);
         header.add(sub);
         header.add(title);
+        header.add(context);
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
@@ -60,12 +64,14 @@ public class LoginDialog extends JDialog {
         form.add(fieldLabel("Username"));
         form.add(Box.createVerticalStrut(4));
         usernameField = styledTextField();
+        usernameField.getAccessibleContext().setAccessibleName("Username");
         form.add(usernameField);
         form.add(Box.createVerticalStrut(UITheme.PAD_MD));
         form.add(fieldLabel("Password"));
         form.add(Box.createVerticalStrut(4));
         passwordField = new JPasswordField();
         styleTextField(passwordField);
+        passwordField.getAccessibleContext().setAccessibleName("Password");
         form.add(passwordField);
         form.add(Box.createVerticalStrut(UITheme.PAD_MD));
         errorLabel = new JLabel(" ");
@@ -79,6 +85,7 @@ public class LoginDialog extends JDialog {
         loginButton.setMaximumSize(new Dimension(300, 40));
         loginButton.addActionListener(event -> doLogin());
         form.add(loginButton);
+        getRootPane().setDefaultButton(loginButton);
 
         root.add(header, BorderLayout.NORTH);
         root.add(form, BorderLayout.CENTER);
@@ -227,13 +234,7 @@ public class LoginDialog extends JDialog {
     }
 
     private void styleTextField(JTextField field) {
-        field.setBackground(UITheme.BG_CARD);
-        field.setForeground(UITheme.TEXT_PRIMARY);
-        field.setCaretColor(UITheme.ACCENT_CYAN);
-        field.setFont(UITheme.FONT_BODY);
-        field.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                new EmptyBorder(8, 10, 8, 10)));
+        UITheme.styleTextField(field);
         field.setMaximumSize(new Dimension(300, 38));
         field.setAlignmentX(Component.LEFT_ALIGNMENT);
     }

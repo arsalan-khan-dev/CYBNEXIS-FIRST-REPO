@@ -40,6 +40,8 @@ public class MainFrame extends JFrame {
     private final BackendModeRouter backendModeRouter;
     private JLabel backendModeLabel;
     private JLabel identityLabel;
+    private JLabel roleLabel;
+    private JLabel workspaceTitleLabel;
     private JButton centralAuthButton;
     private SwingWorker<OidcSession, Void> centralLoginWorker;
 
@@ -222,8 +224,8 @@ public class MainFrame extends JFrame {
 
     private void setupWindow() {
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        setMinimumSize(new Dimension(1120, 700));
-        setPreferredSize(new Dimension(1480, 920));
+        setMinimumSize(new Dimension(1040, 660));
+        setPreferredSize(new Dimension(1440, 900));
 
         addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) {
@@ -241,8 +243,12 @@ public class MainFrame extends JFrame {
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(UITheme.BG_PRIMARY);
-        root.add(sidebar,     BorderLayout.WEST);
-        root.add(contentArea, BorderLayout.CENTER);
+        JPanel workspace = new JPanel(new BorderLayout());
+        workspace.setBackground(UITheme.BG_PRIMARY);
+        workspace.add(buildWorkspaceHeader(), BorderLayout.NORTH);
+        workspace.add(contentArea, BorderLayout.CENTER);
+        root.add(sidebar,   BorderLayout.WEST);
+        root.add(workspace, BorderLayout.CENTER);
         root.add(buildStatusBar(), BorderLayout.SOUTH);
 
         setContentPane(root);
@@ -250,36 +256,67 @@ public class MainFrame extends JFrame {
         setLocationRelativeTo(null);
     }
 
-    private JPanel buildStatusBar() {
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, UITheme.PAD_MD, 4));
-        bar.setBackground(UITheme.BG_SIDEBAR);
-        bar.setBorder(BorderFactory.createMatteBorder(1,0,0,0, UITheme.BORDER_COLOR));
+    private JPanel buildWorkspaceHeader() {
+        JPanel header = new JPanel(new BorderLayout(16, 0));
+        header.setBackground(UITheme.BG_SECONDARY);
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UITheme.BORDER_COLOR),
+                new EmptyBorder(12, UITheme.PAD_LG, 12, UITheme.PAD_LG)));
+
+        JPanel labels = new JPanel(new GridLayout(2, 1, 0, 3));
+        labels.setBackground(UITheme.BG_SECONDARY);
+        JLabel breadcrumb = UITheme.label(
+                "CYBNEXIS   /   CENTRAL CONSOLE",
+                UITheme.FONT_BADGE, UITheme.TEXT_MUTED);
+        workspaceTitleLabel = UITheme.label(
+                Sidebar.NAV_DASHBOARD, UITheme.FONT_HEADING, UITheme.TEXT_PRIMARY);
+        labels.add(breadcrumb);
+        labels.add(workspaceTitleLabel);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, UITheme.PAD_MD, 0));
+        actions.setBackground(UITheme.BG_SECONDARY);
         identityLabel = UITheme.label(
-                "Central identity: Sign-in required",
-                UITheme.FONT_SMALL, UITheme.TEXT_MUTED);
-        JLabel noteLbl = UITheme.iconLabel(
-            "Telemetry source and provenance are shown per central event",
-            UITheme.FONT_SMALL, UITheme.SEV_MEDIUM, UIIcons.Name.ALERT);
-        backendModeLabel = UITheme.label(
-                "BACKEND: " + backendModeRouter.getStatusLabel(),
-                UITheme.FONT_SMALL,
-                UITheme.SEV_MEDIUM);
-        bar.add(identityLabel);
-        bar.add(Box.createHorizontalStrut(UITheme.PAD_XL));
-        bar.add(backendModeLabel);
+                "IDENTITY  ·  SIGN-IN REQUIRED",
+                UITheme.FONT_BADGE, UITheme.TEXT_MUTED);
+        identityLabel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
+                new EmptyBorder(7, 10, 7, 10)));
+        roleLabel = UITheme.label(
+                "ROLE  ·  UNAVAILABLE", UITheme.FONT_BADGE, UITheme.TEXT_MUTED);
+        roleLabel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
+                new EmptyBorder(7, 10, 7, 10)));
+        actions.add(identityLabel);
+        actions.add(roleLabel);
         if (backendModeRouter.isCentralRequested()) {
-            centralAuthButton = UITheme.ghostButton(
+            centralAuthButton = UITheme.primaryButton(
                     "Sign in to Central", UIIcons.Name.KEY);
             centralAuthButton.setEnabled(oidcAuthorizationClient != null
                     && centralEventService != null);
             centralAuthButton.setToolTipText(
                     centralAuthButton.isEnabled()
-                            ? "Sign in to the configured central service."
-                            : "Configure approved OIDC desktop and central API settings.");
+                            ? "Authenticate with the configured Central identity provider."
+                            : "Configure approved OIDC desktop and Central API settings.");
             centralAuthButton.addActionListener(event -> handleCentralAuthAction());
-            bar.add(Box.createHorizontalStrut(UITheme.PAD_MD));
-            bar.add(centralAuthButton);
+            actions.add(centralAuthButton);
         }
+        header.add(labels, BorderLayout.WEST);
+        header.add(actions, BorderLayout.EAST);
+        return header;
+    }
+
+    private JPanel buildStatusBar() {
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, UITheme.PAD_MD, 4));
+        bar.setBackground(UITheme.BG_SIDEBAR);
+        bar.setBorder(BorderFactory.createMatteBorder(1,0,0,0, UITheme.BORDER_COLOR));
+        JLabel noteLbl = UITheme.iconLabel(
+            "Event provenance is shown per record; unavailable data is not inferred",
+            UITheme.FONT_SMALL, UITheme.TEXT_MUTED, UIIcons.Name.ALERT);
+        backendModeLabel = UITheme.label(
+                "BACKEND: " + backendModeRouter.getStatusLabel(),
+                UITheme.FONT_SMALL,
+                UITheme.SEV_MEDIUM);
+        bar.add(backendModeLabel);
         bar.add(Box.createHorizontalStrut(UITheme.PAD_XL));
         bar.add(noteLbl);
         return bar;
@@ -421,9 +458,25 @@ public class MainFrame extends JFrame {
 
     private void updateIdentityStatus() {
         if (identityLabel == null) return;
-        identityLabel.setText(centralOidcSession.isAuthenticated()
-                ? "Central identity: Authenticated"
-                : "Central identity: Sign-in required");
+        if (centralOidcSession.isAuthenticated()) {
+            String subject = centralOidcSession.getSubject();
+            if (subject != null && subject.length() > 28) {
+                subject = subject.substring(0, 25) + "...";
+            }
+            identityLabel.setText("IDENTITY  ·  " + subject);
+            identityLabel.setForeground(UITheme.GREEN_OK);
+            String roles = centralOidcSession.getRoles().isEmpty()
+                    ? "UNCLAIMED"
+                    : String.join(", ", centralOidcSession.getRoles());
+            roleLabel.setText("ROLE  ·  " + roles);
+            roleLabel.setForeground(centralOidcSession.getRoles().isEmpty()
+                    ? UITheme.TEXT_MUTED : UITheme.TEXT_SECONDARY);
+        } else {
+            identityLabel.setText("IDENTITY  ·  SIGN-IN REQUIRED");
+            identityLabel.setForeground(UITheme.TEXT_MUTED);
+            roleLabel.setText("ROLE  ·  UNAVAILABLE");
+            roleLabel.setForeground(UITheme.TEXT_MUTED);
+        }
     }
 
     private void refreshIncidentsPanel() {
@@ -497,7 +550,10 @@ public class MainFrame extends JFrame {
     }
 
     private void wireSidebar() {
-        sidebar.setOnSelect(panelName -> cardLayout.show(contentArea, panelName));
+        sidebar.setOnSelect(panelName -> {
+            cardLayout.show(contentArea, panelName);
+            if (workspaceTitleLabel != null) workspaceTitleLabel.setText(panelName);
+        });
     }
 
     private static String safeFailureReason(Throwable cause) {

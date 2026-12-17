@@ -25,6 +25,7 @@ public class ThreatIntelPanel extends JPanel {
     };
 
     private final CyberTable table;
+    private JTextField searchField;
 
     public ThreatIntelPanel(IPReputationService reputationService) {
         this.reputationService = reputationService;
@@ -33,6 +34,9 @@ public class ThreatIntelPanel extends JPanel {
         setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG));
 
         table = new CyberTable(model);
+        table.setEmptyMessage("No IP reputation records are available.");
+        searchField = UITheme.searchField("Search threat intelligence");
+        table.attachQuickFilter(searchField);
         // Score column coloured
         table.getColumnModel().getColumn(1).setCellRenderer(new ScoreRenderer());
         // Status column coloured
@@ -62,6 +66,7 @@ public class ThreatIntelPanel extends JPanel {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
+        right.add(searchField);
         right.add(refresh);
 
         p.add(left, BorderLayout.WEST);
@@ -91,12 +96,15 @@ public class ThreatIntelPanel extends JPanel {
     }
 
     private void loadData() {
+        table.setEmptyMessage("Loading IP reputation records...");
         new SwingWorker<List<IPRecord>, Void>() {
             @Override protected List<IPRecord> doInBackground() throws Exception { return reputationService.getAll(); }
             @Override protected void done() {
                 try {
                     model.setRowCount(0);
-                    for (IPRecord r : get()) {
+                    List<IPRecord> records = get();
+                    table.setEmptyMessage("No IP reputation records were returned.");
+                    for (IPRecord r : records) {
                         model.addRow(new Object[]{
                             r.getIpAddress(),
                             r.getReputationScore(),
@@ -108,7 +116,11 @@ public class ThreatIntelPanel extends JPanel {
                             r.getNotes() != null ? r.getNotes() : ""
                         });
                     }
-                } catch (Exception ex) { showServiceError(ex); }
+                } catch (Exception ex) {
+                    table.setEmptyMessage(
+                            "IP reputation records are unavailable. Check the connection and retry.");
+                    showServiceError(ex);
+                }
             }
         }.execute();
     }
@@ -116,7 +128,8 @@ public class ThreatIntelPanel extends JPanel {
     private void setStatus(IPStatus status) {
         int row = table.getSelectedRow();
         if (row < 0) { noSel(); return; }
-        String ip = (String) model.getValueAt(row, 0);
+        String ip = (String) model.getValueAt(
+                table.convertRowIndexToModel(row), 0);
         new SwingWorker<Void,Void>() {
             @Override protected Void doInBackground() throws Exception {
                 reputationService.setStatus(ip, status); return null;
@@ -131,7 +144,8 @@ public class ThreatIntelPanel extends JPanel {
     private void addNote() {
         int row = table.getSelectedRow();
         if (row < 0) { noSel(); return; }
-        String ip = (String) model.getValueAt(row, 0);
+        String ip = (String) model.getValueAt(
+                table.convertRowIndexToModel(row), 0);
         String note = JOptionPane.showInputDialog(this, "Enter note for " + ip + ":", "Add Note", JOptionPane.PLAIN_MESSAGE);
         if (note == null) return;
         new SwingWorker<Void,Void>() {

@@ -63,6 +63,9 @@ public class InitialAdminDialog extends JDialog {
         JLabel title = UITheme.label(label, UITheme.FONT_SMALL, UITheme.TEXT_SECONDARY);
         group.add(title, BorderLayout.NORTH);
         field.setFont(UITheme.FONT_BODY);
+        if (field instanceof JTextField textField) {
+            UITheme.styleTextField(textField);
+        }
         group.add(field, BorderLayout.CENTER);
         panel.add(group);
     }

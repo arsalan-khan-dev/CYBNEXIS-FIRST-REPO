@@ -14,7 +14,7 @@ public final class UIIcons {
 
     public enum Name {
         DASHBOARD, NETWORK, ALERT, INCIDENT, SHIELD, GRAPH, FILE, BLOCK,
-        SETTINGS, REFRESH, CHECK, FLAG, EDIT, EYE, ADD, ARROW, CLOSE,
+        SETTINGS, AUDIT, REPORT, REFRESH, CHECK, FLAG, EDIT, EYE, ADD, ARROW, CLOSE,
         KEY, USER, PLAY, STOP, LINK, TIMELINE, UNDO, CLEAR, VERIFY
     }
 
@@ -110,6 +110,21 @@ public final class UIIcons {
                         int y2 = (int) Math.round(12 + Math.sin(a) * 10);
                         g.drawLine(x1, y1, x2, y2);
                     }
+                    break;
+                case AUDIT:
+                    g.drawRoundRect(5, 3, 14, 18, 2, 2);
+                    g.drawLine(9, 8, 15, 8);
+                    g.drawLine(9, 12, 15, 12);
+                    g.drawLine(9, 16, 15, 16);
+                    g.drawLine(7, 8, 8, 9);
+                    g.drawLine(8, 9, 10, 6);
+                    break;
+                case REPORT:
+                    g.drawRoundRect(5, 3, 14, 18, 2, 2);
+                    g.drawLine(9, 8, 15, 8);
+                    g.drawLine(9, 12, 15, 12);
+                    g.drawLine(9, 16, 11, 16);
+                    g.drawLine(14, 16, 16, 16);
                     break;
                 case REFRESH:
                     g.drawArc(4, 4, 16, 16, 45, 285);

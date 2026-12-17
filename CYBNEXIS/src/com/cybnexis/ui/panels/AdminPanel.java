@@ -41,6 +41,8 @@ public class AdminPanel extends JPanel {
         @Override public boolean isCellEditable(int r, int c) { return false; }
     };
     private final CyberTable auditTable;
+    private JTextField userSearchField;
+    private JTextField auditSearchField;
 
     public AdminPanel(UserService userService, AuditLogger auditLogger) {
         this(userService, auditLogger, null);
@@ -64,6 +66,17 @@ public class AdminPanel extends JPanel {
 
         userTable  = new CyberTable(userModel);
         auditTable = new CyberTable(auditModel);
+        userTable.setEmptyMessage("No user accounts are available.");
+        auditTable.setEmptyMessage(backendModeRouter != null
+                && backendModeRouter.isCentralRequested()
+                ? "Sign in to Central to load audit records."
+                : "No audit records are available.");
+        userSearchField = UITheme.searchField("Search users");
+        auditSearchField = UITheme.searchField("Search audit log");
+        userTable.attachQuickFilter(userSearchField);
+        auditTable.attachQuickFilter(auditSearchField);
+        userTable.getAccessibleContext().setAccessibleName("User management table");
+        auditTable.getAccessibleContext().setAccessibleName("Audit log table");
 
         userTable.getColumnModel().getColumn(0).setPreferredWidth(40);
         auditTable.getColumnModel().getColumn(4).setPreferredWidth(350);
@@ -85,7 +98,7 @@ public class AdminPanel extends JPanel {
                 && !backendModeRouter.isLegacy();
         JLabel title = UITheme.iconLabel(
                 centralMode ? "Central Audit Log" : "Administration",
-                UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.SETTINGS);
+                UITheme.FONT_TITLE, UITheme.TEXT_PRIMARY, UIIcons.Name.AUDIT);
         JLabel sub   = UITheme.label(centralMode
                 ? "Audited Central service records · read-only view"
                 : "User management · Role-based access control · Audit log — Admin access only",
@@ -120,6 +133,7 @@ public class AdminPanel extends JPanel {
         actions.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
             new EmptyBorder(UITheme.PAD_SM, UITheme.PAD_MD, UITheme.PAD_SM, UITheme.PAD_MD)));
+        actions.add(userSearchField);
 
         JButton addBtn      = UITheme.primaryButton("Add User", UIIcons.Name.USER);
         JButton disableBtn  = UITheme.ghostButton("Disable User", UIIcons.Name.CLOSE);
@@ -148,6 +162,7 @@ public class AdminPanel extends JPanel {
         refresh.addActionListener(e -> loadAuditLog());
         JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT));
         top.setBackground(UITheme.BG_PRIMARY);
+        top.add(auditSearchField);
         top.add(refresh);
 
         p.add(top,                   BorderLayout.NORTH);
@@ -172,6 +187,7 @@ public class AdminPanel extends JPanel {
     public void clearCentralData() {
         auditModel.setRowCount(0);
         auditTable.clearSelection();
+        auditTable.setEmptyMessage("Sign in to Central to load audit records.");
     }
 
     private void loadUsers() {
@@ -182,7 +198,9 @@ public class AdminPanel extends JPanel {
             @Override protected void done() {
                 try {
                     userModel.setRowCount(0);
-                    for (User u : get()) {
+                    List<User> users = get();
+                    userTable.setEmptyMessage("No user accounts were returned.");
+                    for (User u : users) {
                         userModel.addRow(new Object[]{
                             u.getId(), u.getUsername(), u.getFullName() != null ? u.getFullName() : "—",
                             u.getRole().name(), u.getEmail() != null ? u.getEmail() : "—",
@@ -200,8 +218,10 @@ public class AdminPanel extends JPanel {
         if (backendModeRouter != null && !backendModeRouter.isLegacy()
                 && !backendModeRouter.isCentralOperational()) {
             auditModel.setRowCount(0);
+            auditTable.setEmptyMessage("Sign in to Central to load audit records.");
             return;
         }
+        auditTable.setEmptyMessage("Loading audit records...");
         new SwingWorker<List<AuditLog>, Void>() {
             @Override protected List<AuditLog> doInBackground() throws Exception {
                 if (useCentral()) {
@@ -229,7 +249,9 @@ public class AdminPanel extends JPanel {
             @Override protected void done() {
                 try {
                     auditModel.setRowCount(0);
-                    for (AuditLog l : get()) {
+                    List<AuditLog> rows = get();
+                    auditTable.setEmptyMessage("No audit records were returned.");
+                    for (AuditLog l : rows) {
                         auditModel.addRow(new Object[]{
                             DateUtil.format(l.getTimestamp()),
                             l.getUsername(),
@@ -240,6 +262,8 @@ public class AdminPanel extends JPanel {
                         });
                     }
                 } catch (Exception ex) {
+                    auditTable.setEmptyMessage(
+                            "Audit records are unavailable. Check the connection and retry.");
                     showCentralAuditError(ex);
                 }
             }
@@ -320,7 +344,8 @@ public class AdminPanel extends JPanel {
     private void setUserActive(boolean active) {
         int row = userTable.getSelectedRow();
         if (row < 0) { JOptionPane.showMessageDialog(this, "Select a user first."); return; }
-        int id = (int) userModel.getValueAt(row, 0);
+        int modelRow = userTable.convertRowIndexToModel(row);
+        int id = (int) userModel.getValueAt(modelRow, 0);
         new SwingWorker<Void,Void>() {
             @Override protected Void doInBackground() throws Exception {
                 userService.setActive(id, active, AppSession.getInstance().getCurrentUser());
@@ -336,7 +361,8 @@ public class AdminPanel extends JPanel {
     private void showResetPasswordDialog() {
         int row = userTable.getSelectedRow();
         if (row < 0) { JOptionPane.showMessageDialog(this, "Select a user first."); return; }
-        int id = (int) userModel.getValueAt(row, 0);
+        int modelRow = userTable.convertRowIndexToModel(row);
+        int id = (int) userModel.getValueAt(modelRow, 0);
         JPasswordField pwField = new JPasswordField(20);
         int r = JOptionPane.showConfirmDialog(this, pwField, "New Password", JOptionPane.OK_CANCEL_OPTION);
         if (r != JOptionPane.OK_OPTION) return;

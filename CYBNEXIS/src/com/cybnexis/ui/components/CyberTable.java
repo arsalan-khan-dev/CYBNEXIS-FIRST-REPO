@@ -5,12 +5,17 @@ import com.cybnexis.ui.util.UITheme;
 import javax.swing.*;
 import javax.swing.table.*;
 import java.awt.*;
+import java.math.BigDecimal;
+import java.util.Comparator;
+import java.util.regex.Pattern;
 
 /**
  * Styled dark-theme JTable with alternating row colours and
  * custom severity column rendering.
  */
 public class CyberTable extends JTable {
+
+    private String emptyMessage = "No records available.";
 
     public CyberTable(TableModel model) {
         super(model);
@@ -35,6 +40,25 @@ public class CyberTable extends JTable {
         setFillsViewportHeight(true);
         setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
         setIntercellSpacing(new Dimension(0, 1));
+        setAutoCreateRowSorter(true);
+        setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        TableRowSorter<TableModel> sorter = new TableRowSorter<>(getModel());
+        Comparator<Object> valueComparator = (left, right) -> {
+            if (left == right) return 0;
+            if (left == null) return -1;
+            if (right == null) return 1;
+            if (left instanceof Number leftNumber
+                    && right instanceof Number rightNumber) {
+                return new BigDecimal(leftNumber.toString())
+                        .compareTo(new BigDecimal(rightNumber.toString()));
+            }
+            return left.toString().compareToIgnoreCase(right.toString());
+        };
+        for (int column = 0; column < getModel().getColumnCount(); column++) {
+            sorter.setComparator(column, valueComparator);
+        }
+        setRowSorter(sorter);
+        getAccessibleContext().setAccessibleName("CYBNEXIS data table");
 
         // Header styling
         JTableHeader header = getTableHeader();
@@ -44,6 +68,7 @@ public class CyberTable extends JTable {
         header.setReorderingAllowed(false);
         header.setPreferredSize(new Dimension(header.getPreferredSize().width, 40));
         header.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, UITheme.BORDER_COLOR));
+        header.setToolTipText("Select a column heading to sort");
 
         // Alternating row renderer
         setDefaultRenderer(Object.class, new AlternatingRowRenderer());
@@ -67,6 +92,7 @@ public class CyberTable extends JTable {
                 setBackground(row % 2 == 0 ? UITheme.BG_SECONDARY : ROW_ALT);
                 setForeground(UITheme.TEXT_PRIMARY);
             }
+            setToolTipText(value == null ? null : value.toString());
             return this;
         }
     }
@@ -97,5 +123,55 @@ public class CyberTable extends JTable {
         sp.getViewport().setBackground(UITheme.BG_SECONDARY);
         sp.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
         return sp;
+    }
+
+    public void setEmptyMessage(String message) {
+        emptyMessage = message == null || message.isBlank()
+                ? "No records available." : message;
+        repaint();
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        super.paintComponent(graphics);
+        if (getRowCount() != 0) return;
+        Graphics2D g = (Graphics2D) graphics.create();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setFont(UITheme.FONT_BODY);
+        g.setColor(UITheme.TEXT_MUTED);
+        FontMetrics metrics = g.getFontMetrics();
+        g.drawString(emptyMessage,
+                Math.max(12, (getWidth() - metrics.stringWidth(emptyMessage)) / 2),
+                Math.max(metrics.getAscent() + 8, getHeight() / 2));
+        g.dispose();
+    }
+
+    public void attachQuickFilter(JTextField field) {
+        field.setToolTipText("Filter visible rows; clear the field to show all rows.");
+        field.getAccessibleContext().setAccessibleName("Filter table rows");
+        field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            private void updateFilter() {
+                String query = field.getText().trim();
+                TableRowSorter<?> sorter = (TableRowSorter<?>) getRowSorter();
+                setEmptyMessage(query.isEmpty()
+                        ? "No records available."
+                        : "No rows match the current filter.");
+                sorter.setRowFilter(query.isEmpty()
+                        ? null : RowFilter.regexFilter("(?i)" + Pattern.quote(query)));
+            }
+
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent event) {
+                updateFilter();
+            }
+
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent event) {
+                updateFilter();
+            }
+
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent event) {
+                updateFilter();
+            }
+        });
     }
 }

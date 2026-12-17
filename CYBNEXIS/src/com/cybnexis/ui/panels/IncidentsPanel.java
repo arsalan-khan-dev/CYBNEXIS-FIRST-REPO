@@ -45,6 +45,7 @@ public class IncidentsPanel extends JPanel {
     private final Map<Long, CentralIncidentDto> centralIncidentsById =
             new LinkedHashMap<>();
     private JComboBox<String> filterBox;
+    private JTextField searchField;
     private long loadGeneration;
 
     public IncidentsPanel(IncidentService incidentService) {
@@ -75,6 +76,12 @@ public class IncidentsPanel extends JPanel {
         setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG));
 
         table = new CyberTable(model);
+        table.setEmptyMessage(backendModeRouter != null
+                && backendModeRouter.isCentralRequested()
+                ? "Sign in to Central to load incidents."
+                : "No incidents are available.");
+        searchField = UITheme.searchField("Search incidents");
+        table.attachQuickFilter(searchField);
         table.getColumnModel().getColumn(2).setCellRenderer(new CyberTable.SeverityRenderer());
         table.getColumnModel().getColumn(0).setPreferredWidth(50);
         table.getColumnModel().getColumn(1).setPreferredWidth(320);
@@ -101,6 +108,7 @@ public class IncidentsPanel extends JPanel {
         centralIncidentsById.clear();
         model.setRowCount(0);
         table.clearSelection();
+        table.setEmptyMessage("Sign in to Central to load incidents.");
     }
 
     private JPanel buildHeader() {
@@ -116,8 +124,7 @@ public class IncidentsPanel extends JPanel {
 
         String[] filters = {"All","OPEN","INVESTIGATING","RESOLVED","CLOSED"};
         filterBox = new JComboBox<>(filters);
-        filterBox.setBackground(UITheme.BG_CARD);
-        filterBox.setForeground(UITheme.TEXT_PRIMARY);
+        UITheme.styleComboBox(filterBox);
         filterBox.addActionListener(e -> loadIncidents());
 
         JButton refresh = UITheme.ghostButton("Refresh", UIIcons.Name.REFRESH);
@@ -125,7 +132,9 @@ public class IncidentsPanel extends JPanel {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
-        right.add(filterBox); right.add(refresh);
+        right.add(searchField);
+        right.add(filterBox);
+        right.add(refresh);
 
         p.add(left,  BorderLayout.WEST);
         p.add(right, BorderLayout.EAST);
@@ -162,6 +171,7 @@ public class IncidentsPanel extends JPanel {
     private void loadIncidents() {
         String filter = (String) filterBox.getSelectedItem();
         long generation = ++loadGeneration;
+        table.setEmptyMessage("Loading incidents...");
         new SwingWorker<IncidentRows, Void>() {
             @Override protected IncidentRows doInBackground() throws Exception {
                 if (useCentral()) {
@@ -205,6 +215,7 @@ public class IncidentsPanel extends JPanel {
                     centralIncidentsById.clear();
                     centralIncidentsById.putAll(rows.centralDetails());
                     model.setRowCount(0);
+                    table.setEmptyMessage("No incidents were returned.");
                     for (Incident inc : rows.incidents()) {
                         CentralIncidentDto dto = centralIncidentsById.get(inc.getId());
                         model.addRow(new Object[]{
@@ -218,6 +229,8 @@ public class IncidentsPanel extends JPanel {
                         });
                     }
                 } catch (Exception ex) {
+                    table.setEmptyMessage(
+                            "Incident records are unavailable. Check the connection and retry.");
                     showServiceError(ex);
                 }
             }

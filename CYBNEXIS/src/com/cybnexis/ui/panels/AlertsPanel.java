@@ -55,6 +55,7 @@ public class AlertsPanel extends JPanel {
     private JLabel heapInfoLabel;
     private JLabel oldestLabel;
     private JComboBox<String> filterBox;
+    private JTextField searchField;
     private long loadGeneration;
 
     public AlertsPanel(AlertService alertService, IncidentService incidentService) {
@@ -89,6 +90,12 @@ public class AlertsPanel extends JPanel {
         setBorder(new EmptyBorder(UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG, UITheme.PAD_LG));
 
         table = new CyberTable(model);
+        table.setEmptyMessage(backendModeRouter != null
+                && backendModeRouter.isCentralRequested()
+                ? "Sign in to Central to load alerts."
+                : "No alerts are available.");
+        searchField = UITheme.searchField("Search alerts");
+        table.attachQuickFilter(searchField);
         // Severity column coloured renderer
         table.getColumnModel().getColumn(3).setCellRenderer(new CyberTable.SeverityRenderer());
         table.getColumnModel().getColumn(0).setPreferredWidth(50);
@@ -119,6 +126,7 @@ public class AlertsPanel extends JPanel {
         centralAlertsById.clear();
         model.setRowCount(0);
         table.clearSelection();
+        table.setEmptyMessage("Sign in to Central to load alerts.");
         heapInfoLabel.setText("Central alert stream: sign-in required");
         oldestLabel.setText("Central data cleared");
     }
@@ -143,8 +151,7 @@ public class AlertsPanel extends JPanel {
         // Filter + refresh
         String[] filters = {"All Alerts","NEW","ACKNOWLEDGED","LINKED","CLOSED"};
         filterBox = new JComboBox<>(filters);
-        filterBox.setBackground(UITheme.BG_CARD);
-        filterBox.setForeground(UITheme.TEXT_PRIMARY);
+        UITheme.styleComboBox(filterBox);
         filterBox.addActionListener(e -> loadAlerts());
 
         JButton refresh = UITheme.ghostButton("Refresh", UIIcons.Name.REFRESH);
@@ -152,7 +159,9 @@ public class AlertsPanel extends JPanel {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         right.setBackground(UITheme.BG_PRIMARY);
-        right.add(filterBox); right.add(refresh);
+        right.add(searchField);
+        right.add(filterBox);
+        right.add(refresh);
 
         p.add(left,  BorderLayout.WEST);
         p.add(right, BorderLayout.EAST);
@@ -210,6 +219,7 @@ public class AlertsPanel extends JPanel {
     private void loadAlerts() {
         String filter = (String) filterBox.getSelectedItem();
         long generation = ++loadGeneration;
+        table.setEmptyMessage("Loading alerts...");
         new SwingWorker<AlertRows, Void>() {
             @Override protected AlertRows doInBackground() throws Exception {
                 if (useCentral()) {
@@ -249,6 +259,7 @@ public class AlertsPanel extends JPanel {
                     centralAlertsById.clear();
                     centralAlertsById.putAll(rows.centralDetails());
                     model.setRowCount(0);
+                    table.setEmptyMessage("No alerts were returned.");
                     for (Alert a : rows.alerts()) {
                         CentralAlertDto dto = centralAlertsById.get(a.getId());
                         model.addRow(new Object[]{
@@ -264,6 +275,7 @@ public class AlertsPanel extends JPanel {
                     }
                     updateDsaLabels();
                 } catch (Exception ex) {
+                    table.setEmptyMessage("Alert records are unavailable. Check the connection and retry.");
                     showCentralOrLegacyError(ex, "Alerts could not be loaded.",
                             "Load Failed");
                 }

@@ -107,7 +107,29 @@ public class GraphAnalysisPanel extends JPanel {
         p.setBackground(UITheme.BG_SECONDARY);
         p.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
         p.add(canvas, BorderLayout.CENTER);
+        p.add(buildGraphLegend(), BorderLayout.SOUTH);
         return p;
+    }
+
+    private JPanel buildGraphLegend() {
+        JPanel legend = new JPanel(new FlowLayout(FlowLayout.LEFT, UITheme.PAD_LG, 8));
+        legend.setBackground(UITheme.BG_SECONDARY);
+        legend.setBorder(BorderFactory.createMatteBorder(
+                1, 0, 0, 0, UITheme.BORDER_COLOR));
+        legend.add(legendItem("IP", new Color(0x1A, 0x2A, 0x4A)));
+        legend.add(legendItem("Host", new Color(0x1A, 0x3A, 0x2A)));
+        legend.add(legendItem("Event", new Color(0x3A, 0x1A, 0x2A)));
+        legend.add(legendItem("Signature", new Color(0x2A, 0x2A, 0x1A)));
+        legend.add(legendItem("BFS path", UITheme.ACCENT_CYAN));
+        legend.add(legendItem("DFS path", UITheme.SEV_MEDIUM));
+        return legend;
+    }
+
+    private JLabel legendItem(String label, Color color) {
+        JLabel item = UITheme.label(label, UITheme.FONT_SMALL, UITheme.TEXT_SECONDARY);
+        item.setIcon(new GraphCanvas.LegendDot(color));
+        item.setIconTextGap(6);
+        return item;
     }
 
     private JPanel buildControls() {
@@ -362,6 +384,8 @@ public class GraphAnalysisPanel extends JPanel {
         // Layout: map nodeId → Point
         private final Map<String, Point> positions = new HashMap<>();
         private static final int NODE_R = 24;
+        private int layoutWidth = -1;
+        private int layoutHeight = -1;
 
         public GraphCanvas() {
             setBackground(UITheme.BG_PRIMARY);
@@ -380,9 +404,12 @@ public class GraphAnalysisPanel extends JPanel {
             positions.clear();
             List<String> ids = new ArrayList<>(g.getNodes().keySet());
             int n    = ids.size();
+            if (n == 0) return;
             int cx   = getWidth()  > 0 ? getWidth()  / 2 : 300;
             int cy   = getHeight() > 0 ? getHeight() / 2 : 250;
-            int r    = Math.min(cx, cy) - 60;
+            int r    = Math.max(32, Math.min(cx, cy) - NODE_R - 28);
+            layoutWidth = getWidth();
+            layoutHeight = getHeight();
 
             for (int i = 0; i < n; i++) {
                 double angle = 2 * Math.PI * i / n;
@@ -408,7 +435,10 @@ public class GraphAnalysisPanel extends JPanel {
                 return;
             }
 
-            if (positions.isEmpty() || positions.size() != graph.nodeCount()) layoutNodes(graph);
+            if (positions.isEmpty() || positions.size() != graph.nodeCount()
+                    || layoutWidth != getWidth() || layoutHeight != getHeight()) {
+                layoutNodes(graph);
+            }
 
             // Draw edges
             g2.setStroke(new BasicStroke(1.5f));
@@ -419,7 +449,7 @@ public class GraphAnalysisPanel extends JPanel {
                 g2.setColor(UITheme.BORDER_LIGHT);
                 g2.drawLine(from.x, from.y, to.x, to.y);
                 // Edge label
-                g2.setFont(new Font("Consolas", Font.PLAIN, 9));
+                g2.setFont(UITheme.FONT_MONO.deriveFont(10f));
                 g2.setColor(UITheme.TEXT_MUTED);
                 g2.drawString(edge.label, (from.x + to.x)/2, (from.y + to.y)/2);
             }
@@ -447,7 +477,7 @@ public class GraphAnalysisPanel extends JPanel {
 
                 // Label
                 String label = info.detail.length() > 15 ? info.detail.substring(0,13)+"…" : info.detail;
-                g2.setFont(new Font("Segoe UI", Font.PLAIN, 9));
+                g2.setFont(new Font("Segoe UI", Font.PLAIN, 10));
                 g2.setColor(UITheme.TEXT_PRIMARY);
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(label, p.x - fm.stringWidth(label)/2, p.y + NODE_R + 12);
@@ -466,6 +496,25 @@ public class GraphAnalysisPanel extends JPanel {
                 case "EVENT":     return new Color(0x3A, 0x1A, 0x2A);
                 case "SIGNATURE": return new Color(0x2A, 0x2A, 0x1A);
                 default:          return UITheme.BG_CARD;
+            }
+        }
+
+        private static final class LegendDot implements Icon {
+            private final Color color;
+
+            private LegendDot(Color color) {
+                this.color = color;
+            }
+
+            @Override public int getIconWidth() { return 10; }
+            @Override public int getIconHeight() { return 10; }
+
+            @Override
+            public void paintIcon(Component component, Graphics graphics, int x, int y) {
+                graphics.setColor(color);
+                graphics.fillOval(x, y, 9, 9);
+                graphics.setColor(UITheme.BORDER_LIGHT);
+                graphics.drawOval(x, y, 9, 9);
             }
         }
     }
